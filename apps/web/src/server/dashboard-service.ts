@@ -173,8 +173,9 @@ export async function getDashboardSummary(
     take: 10,
   });
 
-  // Note: P9 replaces this 0 with live count from notifications table.
-  const failedNotificationCount = 0;
+  const failedNotificationCount = options.includeAdminMetrics
+    ? await db.notification.count({ where: { deliveryStatus: 'FAILED' } })
+    : 0;
 
   return {
     calibrationDueWindowDays: dueWindowDays,

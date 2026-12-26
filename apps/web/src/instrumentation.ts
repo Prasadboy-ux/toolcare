@@ -6,5 +6,15 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     const { getEnv } = await import('./server/env');
     getEnv();
+
+    if (process.env.ENABLE_SCHEDULER === 'true' && process.env.NODE_ENV !== 'test') {
+      const { runDailyReminderJob } = await import('./server/notifications-service');
+      const timer = setInterval(() => {
+        void runDailyReminderJob().catch(() => {
+          // Errors are logged internally / reflected on failed notification deliveries.
+        });
+      }, 3_600_000);
+      timer.unref?.();
+    }
   }
 }

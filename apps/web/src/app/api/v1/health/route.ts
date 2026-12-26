@@ -1,6 +1,6 @@
 import { getDb } from '@/server/db';
 import { getLogger } from '@/server/logger';
-import { requestIdFrom } from '@/server/http';
+import { defineApiRoute } from '@/server/route-guard';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,19 +9,19 @@ export const dynamic = 'force-dynamic';
  * no configuration, no error detail. When the database is unreachable it answers 503 so a
  * monitor never sees a stale "ok" (ARCHITECTURE section 8).
  */
-export async function GET(request: Request): Promise<Response> {
-  const headers = { 'Cache-Control': 'no-store' };
+export const GET = defineApiRoute({ auth: 'public' }, async ({ requestId }) => {
+  const headers = { 'Cache-Control': 'no-store', 'X-Request-Id': requestId };
   try {
     await getDb().$queryRaw`SELECT 1`;
     return Response.json({ status: 'ok' }, { status: 200, headers });
   } catch (error) {
     getLogger().error(
       {
-        requestId: requestIdFrom(request.headers),
+        requestId,
         err: error instanceof Error ? error.name : 'unknown',
       },
       'health check: database unavailable',
     );
     return Response.json({ status: 'unavailable' }, { status: 503, headers });
   }
-}
+});
