@@ -1,3 +1,6 @@
+<div align="center">
+  <img src="apps/web/src/assets/brand/toolcare-logo.png" alt="ToolCare logo" width="340" />
+
 # ToolCare — Know your equipment. Control your calibration.
 
 A web platform for managing measuring instruments, calibration records, certificates, maintenance, and equipment status in manufacturing.
@@ -5,68 +8,123 @@ A web platform for managing measuring instruments, calibration records, certific
 [![CI](https://github.com/Prasadboy-ux/toolcare/actions/workflows/ci.yml/badge.svg)](https://github.com/Prasadboy-ux/toolcare/actions/workflows/ci.yml)
 [![License: Undecided](https://img.shields.io/badge/License-All%20Rights%20Reserved%20%28Pending%29-lightgrey)](LICENSE)
 ![Next.js 16](https://img.shields.io/badge/Next.js-16-000000?logo=next.js)
-![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript)
+![TypeScript Strict](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript)
 ![Tailwind CSS 4](https://img.shields.io/badge/Tailwind%20CSS-4-06B6D4?logo=tailwindcss)
 ![PostgreSQL 16/17](https://img.shields.io/badge/PostgreSQL-16%20%2F%2017-4169E1?logo=postgresql)
 ![Prisma 7](https://img.shields.io/badge/Prisma-7-2D3748?logo=prisma)
 
-<p align="center">
-  <img src="apps/web/src/assets/brand/toolcare-logo.png" alt="ToolCare logo" width="320" />
-</p>
+[Screenshots](#screenshots) · [Key Features](#key-features) · [Architecture](#architecture-overview) · [Security](#security-highlights) · [Quick Start](#quick-start) · [Testing](#testing) · [Documentation](#documentation)
+
+</div>
+
+---
 
 ## Screenshots
 
-Captured at `1280 px` from the local development build against a freshly migrated and seeded database containing demo accounts and zero sample equipment rows.
+Captured at `1280 px` from the local development build against a freshly migrated and seeded PostgreSQL database containing demo `@example.com` accounts and zero sample equipment rows.
 
-| Sign in (`/login`)                                                     | Dashboard empty state (`/dashboard`, `0` instruments)                                |
-| ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| ![Login screen](docs/screenshots/login.png)                            | ![Dashboard empty state with zero sample data](docs/screenshots/dashboard-empty.png) |
-| **Equipment register (`/equipment`)**                                  | **Admin users (`/admin/users`)**                                                     |
-| ![Equipment register empty state](docs/screenshots/equipment-list.png) | ![Admin users list with demo accounts](docs/screenshots/admin-users.png)             |
+| Sign in (`/login`)                                          | Dashboard empty state (`/dashboard`, `0` instruments)                                |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| ![Login screen](docs/screenshots/login.png)                 | ![Dashboard empty state with zero sample data](docs/screenshots/dashboard-empty.png) |
+| _Invite-only authentication with zero public signup routes_ | _Live database metrics (`0` instruments, `n/a` rate, no placeholder charts)_         |
+
+| Equipment register (`/equipment`)                                      | Admin users (`/admin/users`)                                             |
+| ---------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| ![Equipment register empty state](docs/screenshots/equipment-list.png) | ![Admin users list with demo accounts](docs/screenshots/admin-users.png) |
+| _Filterable, sortable register with empty-state onboarding CTA_        | _6-role user roster showing server-managed accounts and MFA status_      |
+
+---
 
 ## Key features
 
-- **Equipment register:** Create, edit, filter, search, sort, and soft-delete instruments while keeping `equipment_code` permanently reserved and deriving status purely from DB records (`AVAILABLE`, `CALIBRATION_DUE`, `OVERDUE`, `UNDER_MAINTENANCE`, `OUT_OF_SERVICE`, plus visible restriction flags).
-- **Append-only calibration recording:** Record `PASS`, `FAIL`, and `CONDITIONAL_RESTRICTED_USE` calibrations (`POST` only; corrections supersede prior records via explicit supersession while updates/deletes are blocked by code and DB permissions).
-- **Investigations on failure or conditional results:** `FAIL` and `CONDITIONAL_RESTRICTED_USE` results automatically open an investigation requiring step-up re-authenticated review (`QA_MANAGER`, `ADMIN`, or `SUPER_ADMIN`) before release.
-- **Corrective and preventive maintenance:** Open corrective work derives `UNDER_MAINTENANCE`; preventive work keeps normal schedule status; completed maintenance rows are locked at the database level.
-- **Certificate upload and protected downloads:** Magic-byte and file-size validation (PDF, JPEG, PNG), sharded UUIDv7 storage outside `public/`, and authorized downloads with `attachment`, `nosniff`, and `no-store` headers; certificate uploads never alter equipment status or results.
-- **Role-based access control (6 roles):** `SUPER_ADMIN`, `ADMIN`, `QA_MANAGER`, `QA_ENGINEER`, `TECHNICIAN`, and `VIEWER` enforced in server services (`defineApiRoute`).
-- **TOTP MFA for administrators:** Mandatory TOTP enrollment and recovery codes for `ADMIN` and `SUPER_ADMIN` accounts (optional for other roles), plus step-up re-authentication for sensitive operations.
-- **Audit trail, dashboard, and CSV export:** Trigger-protected append-only `audit_logs`, DB-computed KPI summary and trend views, due-date notification scheduler, and RFC 4180 CSV exports (`equipment`, `calibrations/due`, and `SUPER_ADMIN`-only `audit-logs`).
-- **Additional capabilities (Planned):** PDF reports, CSV bulk import, calibration calendar, Indonesian UI, and multi-site features remain planned in the [Roadmap](#roadmap).
+- **Deterministic equipment register:** Create, edit, filter, search, sort, and soft-delete measuring instruments while keeping `equipment_code` permanently reserved and deriving operational status from database records (`AVAILABLE`, `CALIBRATION_DUE`, `OVERDUE`, `UNDER_MAINTENANCE`, `OUT_OF_SERVICE`, plus explicit conditional restriction flags).
+- **Append-only calibration history:** Record `PASS`, `FAIL`, and `CONDITIONAL_RESTRICTED_USE` calibrations via `POST` only (`PUT`/`PATCH`/`DELETE` return `405`); corrections create explicit superseding records while database triggers and `toolcare_app` privileges block historical edits or deletions.
+- **Automated failure investigations & QA release:** `FAIL` and `CONDITIONAL_RESTRICTED_USE` calibrations open an investigation workflow; release requires `QA_MANAGER`, `ADMIN`, or `SUPER_ADMIN` approval with step-up password re-authentication.
+- **Corrective & preventive maintenance:** Open `CORRECTIVE` maintenance derives `UNDER_MAINTENANCE`; `PREVENTIVE` work preserves calibration schedule state; completed maintenance rows are locked at the database level.
+- **Private certificate storage:** Uploads verify magic bytes and size limits (PDF, JPEG, PNG, blocking SVG/HTML) into sharded UUIDv7 storage outside `public/`, and authorized downloads enforce `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff`, and `Cache-Control: private, no-store` without mutating equipment status or results.
+- **Compile-time & server-enforced RBAC (6 roles):** `SUPER_ADMIN`, `ADMIN`, `QA_MANAGER`, `QA_ENGINEER`, `TECHNICIAN`, and `VIEWER` enforced server-side on every endpoint via `defineApiRoute()`.
+- **Mandatory administrator TOTP MFA & re-authentication:** `ADMIN` and `SUPER_ADMIN` require TOTP enrollment with recovery codes; sensitive user, settings, and QA release operations require step-up password confirmation.
+- **Audit trail, live dashboard & CSV export:** Immutable `audit_logs`, DB-computed KPIs and multi-month calibration trends, advisory-locked notification scheduler, and formula-safe RFC 4180 CSV exports (`equipment`, `calibrations/due`, and `SUPER_ADMIN`-only `audit-logs`).
+- **Additional capabilities (Planned):** PDF certificate register reports, bulk CSV import, calibration calendar, Indonesian UI, and multi-site features remain planned in the [Roadmap](#roadmap).
+
+<details>
+<summary><strong>Status derivation precedence (6 deterministic levels in <code>deriveEquipmentStatus</code>)</strong></summary>
+
+1. `OUT_OF_SERVICE` — open `FAIL`-triggered investigation, unreleased `FAIL` calibration, or closed `KEEP_OUT_OF_SERVICE` / `RECALIBRATE_REQUIRED` / `DISPOSE` decision without a newer `PASS`.
+2. `UNDER_MAINTENANCE` — open `CORRECTIVE` maintenance record (`PREVENTIVE` does not alter availability).
+3. `OVERDUE` — `calibrationRequired` and `nextDueDate < todayLocal` in `APP_TIME_ZONE`.
+4. `CALIBRATION_DUE` — `calibrationRequired` and remaining days `<= calibrationDueWindowDays` (default `14`, configurable in settings).
+5. `AVAILABLE` (`restricted: true`) — active `CONDITIONAL_RESTRICTED_USE` or `RELEASE_RESTRICTED` decision (always rendered with an explicit restriction warning, never plain `Available`).
+6. `AVAILABLE` (`restricted: false`) — otherwise in schedule and clear for normal use.
+
+</details>
+
+---
 
 ## Architecture overview
 
-ToolCare is structured as a modular monolith in a pnpm workspace: Next.js handles App Router pages, route handlers, auth/CSRF middleware, and domain service orchestration; pure status, date, RBAC, password, lockout, and CSV rules live in `@toolcare/domain`; Prisma 7, PostgreSQL migrations, and role-scoped database clients live in `@toolcare/db`; and certificates are saved through a `StorageAdapter` to private local storage outside the web root. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+ToolCare is a **modular monolith** in a pnpm workspace ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)):
+
+- `apps/web` serves Next.js 16 App Router UI pages, `/api/v1` route handlers, request-level CSP/CSRF/request-ID middleware (`proxy.ts`), and transactional domain services.
+- `@toolcare/domain` encapsulates pure business rules (`deriveEquipmentStatus`, compile-time exhaustive 6-role RBAC matrix, date/time-zone math, password/lockout rules, RFC 4180 CSV escaping) with zero database or network I/O.
+- `@toolcare/db` owns Prisma 7 schema/client generation, PostgreSQL migrations, triggers, and development seed scripts using split `toolcare_migrator` (DDL) and `toolcare_app` (least-privilege DML) roles.
 
 ```mermaid
 flowchart LR
-  Browser["Browser (Desktop / Tablet / Mobile)"] --> Web["apps/web (Next.js App Router, /api/v1, Services)"]
-  Web --> Domain["packages/domain (Pure Status, RBAC, Dates, CSV)"]
-  Web --> DbPkg["packages/db (Prisma 7 Client & Migrations)"]
-  DbPkg --> PG["PostgreSQL 16 / 17 (Least-Privilege App Role)"]
-  Web --> Storage["Private File Storage (STORAGE_PATH)"]
-  Web --> SMTP["SMTP Adapter / scripts/smtp-capture.mjs"]
+  Browser["Browser (375 / 768 / 1280 px)"] --> Proxy["proxy.ts (CSP Nonce · Double-Submit CSRF · Request ID)"]
+  Proxy --> API["apps/web (/api/v1 defineApiRoute · Zod · Services)"]
+  API --> Domain["@toolcare/domain (Status · RBAC · Dates · CSV)"]
+  API --> DbPkg["@toolcare/db (Prisma 7 Client · Migrations)"]
+  DbPkg --> PG["PostgreSQL 16 / 17 (Immutable Triggers · Split Roles)"]
+  API --> Storage["Private StorageAdapter (STORAGE_PATH outside public/)"]
+  API --> SMTP["SMTP Mailer / scripts/smtp-capture.mjs"]
 ```
+
+<details>
+<summary><strong>Calibration & investigation workflow diagram</strong></summary>
+
+```mermaid
+flowchart LR
+  Pass["PASS Calibration"] -->|"Update due date"| Avail["AVAILABLE"]
+  Cond["CONDITIONAL_RESTRICTED_USE"] -->|"Open Investigation"| Rest["Restricted Use Flag"]
+  Fail["FAIL Calibration"] -->|"Open Investigation"| OOS["OUT_OF_SERVICE"]
+  Rest -->|"QA_MANAGER+ Re-Auth"| Decision["Investigation Decision"]
+  OOS -->|"QA_MANAGER+ Re-Auth"| Decision
+  Decision -->|"RELEASE_UNRESTRICTED / PASS"| Avail
+  Decision -->|"RELEASE_RESTRICTED"| Rest
+  Decision -->|"KEEP_OUT_OF_SERVICE / DISPOSE"| OOS
+```
+
+</details>
+
+---
 
 ## Tech stack
 
-- **Framework & language:** Next.js 16 (App Router) and TypeScript (strict mode)
-- **Styling:** Tailwind CSS 4 with Inter font tokens
-- **Database & ORM:** PostgreSQL 17 locally / PostgreSQL 16 in CI & `docker-compose.yml`, Prisma 7
-- **Authentication & validation:** Auth.js (`next-auth`) credentials verification paired with first-party DB sessions, Zod schemas
-- **Testing & logging:** Vitest, Playwright (with `@axe-core/playwright`), and `pino` structured logging
+| Layer                   | Technology                                                                                                 |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Framework & Language    | Next.js 16 (App Router), TypeScript (strict mode)                                                          |
+| Styling & Typography    | Tailwind CSS 4, `@fontsource-variable/inter`                                                               |
+| Database & ORM          | PostgreSQL 17 (local development), PostgreSQL 16 (CI & `docker-compose.yml`), Prisma 7                     |
+| Auth & Validation       | Auth.js (`next-auth`) credential verification + first-party DB sessions, `@node-rs/argon2`, `otpauth`, Zod |
+| Testing & Observability | Vitest, Playwright + `@axe-core/playwright`, `pino` structured redacting logger                            |
+
+---
 
 ## Security highlights
 
-- **Database-enforced append-only audit log:** Triggers on `audit_logs` and `calibration_records` reject `UPDATE`, `DELETE`, and `TRUNCATE`; the runtime `toolcare_app` DB role holds no DDL privileges.
-- **Server-side authorization on every endpoint:** Every route handler wraps `defineApiRoute()` with explicit role/permission policies and Zod input validation.
-- **No public registration:** Accounts are provisioned by administrators (`ADMIN`/`SUPER_ADMIN`), and registration endpoints are absent (`/register` and `/signup` return 404).
-- **Argon2id passwords & hashed session tokens:** Passwords use Argon2id; opaque 256-bit session tokens and single-use reset/activation tokens are stored only as SHA-256 hashes in PostgreSQL (`HttpOnly`, `SameSite=Strict`, idle/absolute expiry).
-- **Generic login and reset responses:** Authentication failures and password-reset requests avoid account enumeration and genericize error messages (`Invalid credentials`).
+| Control                         | Enforcement Mechanism                                                                                                               | Verification Proof                                     |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| Immutable audit & calibrations  | `BEFORE UPDATE / DELETE / TRUNCATE` PostgreSQL triggers + `toolcare_app` role restricted to `SELECT, INSERT`                        | `audit-immutability`, `p5-calibration-guards` DB tests |
+| Server-side RBAC on every route | Every `/api/v1` endpoint wrapped in `defineApiRoute()` with permission policy checks and Zod schema validation                      | `p9-rbac-complete` & `p3-master-data-rbac` suites      |
+| No public self-registration     | Accounts provisioned strictly by `ADMIN` / `SUPER_ADMIN`; signup/register paths absent (HTTP `404`)                                 | `security.spec.ts` (`AC-AUTH-10` route probes)         |
+| Passwords & session tokens      | Argon2id password hashing; 256-bit opaque session & one-time tokens stored solely as SHA-256 hashes (`HttpOnly`, `SameSite=Strict`) | `p2-auth-adm`, `crypto.test.ts`                        |
+| Generic auth & lockout messages | Failed login, unknown users, and password resets return generic non-enumerating errors (`Invalid credentials`)                      | `p2-auth-adm.integration.test.ts`, `lockout.test.ts`   |
+| Protected certificate files     | Magic-byte sniffing + size bounds stored under sharded UUIDv7 keys outside `public/`; downloaded with `nosniff`                     | `p7-certificates`, `workflows.spec.ts`                 |
 
-See [docs/SECURITY_REQUIREMENTS.md](docs/SECURITY_REQUIREMENTS.md) for the complete specification.
+See [docs/SECURITY_REQUIREMENTS.md](docs/SECURITY_REQUIREMENTS.md) and [docs/CODE_REVIEW.md](docs/CODE_REVIEW.md) for full details.
+
+---
 
 ## Quick start
 
@@ -74,24 +132,24 @@ See [docs/SECURITY_REQUIREMENTS.md](docs/SECURITY_REQUIREMENTS.md) for the compl
 
 - **Node.js:** `>=22` (CI runs Node 24)
 - **Package manager:** `pnpm@11.20.0`
-- **Database:** PostgreSQL 17 local install (via `scripts/local-db.ps1` on Windows) or Docker + PostgreSQL 16 (`docker-compose.yml`)
+- **PostgreSQL:** PostgreSQL 17 locally on Windows (`scripts/local-db.ps1`) or Docker PostgreSQL 16 (`docker-compose.yml`)
 
 ### Local setup (Windows, no Docker)
 
-1. Install dependencies:
+1. Install workspace dependencies:
 
 ```powershell
 pnpm install
 ```
 
-2. Create and start the private repository-local PostgreSQL 17 cluster (`127.0.0.1:54329`) and generate `.env` from placeholders (or copy `.env.example` to `.env` if using Docker/external Postgres):
+2. Initialize and start the repository-local PostgreSQL 17 cluster (`127.0.0.1:54329`) and generate `.env` from placeholders (or copy `.env.example` to `.env` for Docker/external Postgres):
 
 ```powershell
 pnpm db:local init
 pnpm db:local start
 ```
 
-3. Generate the Prisma client, apply migrations, seed development RBAC/users (0 equipment rows), and prepare brand assets if missing:
+3. Generate the Prisma client, deploy migrations, seed development RBAC/accounts (`0` equipment rows), and ensure brand crops exist:
 
 ```powershell
 pnpm db:generate
@@ -100,13 +158,21 @@ pnpm db:seed
 pnpm brand:prepare
 ```
 
-4. Start the development server (`http://localhost:3000`):
+4. Start the local development server (`http://localhost:3000`):
 
 ```powershell
 pnpm dev
 ```
 
-Development seed credentials use fictional `@example.com` addresses (`superadmin@example.com`, `admin@example.com`, `qamanager@example.com`, `qaengineer@example.com`, `technician@example.com`, `viewer@example.com`) with password from `DEV_SEED_PASSWORD` in `packages/db/src/seed.ts`. Never use seeded credentials in deployed environments. Docker users can use [docker-compose.yml](docker-compose.yml) with [infra/db/init-roles.sql](infra/db/init-roles.sql) (PostgreSQL 16 + Mailpit; Docker was not exercised on the local Windows machine).
+<details>
+<summary><strong>Seeded development accounts, local SMTP capture, backup drill, and Docker alternative</strong></summary>
+
+- **Demo seed accounts (`packages/db/src/seed.ts`, dev only):** `superadmin@example.com` (`SUPER_ADMIN`), `admin@example.com` (`ADMIN`), `qamanager@example.com` (`QA_MANAGER`), `qaengineer@example.com` (`QA_ENGINEER`), `technician@example.com` (`TECHNICIAN`), `viewer@example.com` (`VIEWER`). Password reads `DEV_SEED_PASSWORD` (dev fallback documented in `seed.ts`). Mandatory MFA applies to `SUPER_ADMIN` and `ADMIN` upon interactive login. Never use seeded credentials outside local development/testing.
+- **Local SMTP capture (no Docker):** `node scripts/smtp-capture.mjs` listens on `127.0.0.1:1025` and exposes captured JSON messages at `http://127.0.0.1:8025/api/v1/messages`.
+- **Backup & restore verification drill (Windows):** `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/backup-restore.ps1` dumps `toolcare_dev`, writes a SHA-256 manifest, restores into a temporary database, checks row counts and `audit_logs_id_seq`, and cleans up.
+- **Docker Compose:** [docker-compose.yml](docker-compose.yml) defines PostgreSQL 16 and Mailpit (initialize roles once via [infra/db/init-roles.sql](infra/db/init-roles.sql); Docker was not exercised on the local Windows machine).
+
+</details>
 
 ### Package scripts
 
@@ -132,16 +198,20 @@ Development seed credentials use fictional `@example.com` addresses (`superadmin
 | `pnpm db:local`               | Manage the local PostgreSQL 17 cluster (`init`, `start`, `stop`, `with`) |
 | `pnpm brand:prepare`          | Crop source logos in `assets/logo/` into `apps/web/src/assets/brand/`    |
 
+---
+
 ## Testing
 
-| Suite             | What it covers                                                                                     | Command                                                          |
-| ----------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Unit tests        | Pure status derivation, RBAC matrix, dates, CSV escaping, lockout, password checks, CSRF, storage  | `pnpm test:unit`                                                 |
-| DB integration    | Append-only triggers, `toolcare_app` least privilege, last-`SUPER_ADMIN` SQL trigger, schema rules | `pnpm test:integration:db`                                       |
-| Web integration   | All `/api/v1` endpoints, auth, MFA, re-auth, calibrations, maintenance, uploads, CSV, P95 queries  | `pnpm test:integration:web`                                      |
-| Full integration  | Combined `@toolcare/db` and `@toolcare/web` PostgreSQL integration suite                           | `pnpm test:integration`                                          |
-| End-to-end & a11y | Playwright workflows, keyboard focus, headers, and axe-core checks at `375`, `768`, and `1280 px`  | `pnpm test:e2e`                                                  |
-| Static checks     | Prettier formatting, ESLint rules (including raw-SQL ban), TypeScript strict build                 | `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm build` |
+| Suite             | What it covers                                                                                               | Command                                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| Unit tests        | Pure status derivation, RBAC matrix, dates, CSV escaping, lockout, password checks, CSRF, storage, logger    | `pnpm test:unit`                                                 |
+| DB integration    | Append-only triggers, `toolcare_app` least privilege, last-`SUPER_ADMIN` SQL trigger, schema constraints     | `pnpm test:integration:db`                                       |
+| Web integration   | All `/api/v1` endpoints, auth, MFA, re-auth, calibrations, maintenance, uploads, CSV, `5,000`-row P95 target | `pnpm test:integration:web`                                      |
+| Full integration  | Combined `@toolcare/db` and `@toolcare/web` PostgreSQL integration suite                                     | `pnpm test:integration`                                          |
+| End-to-end & a11y | Playwright workflows, keyboard focus, headers, and axe-core checks at `375`, `768`, and `1280 px`            | `pnpm test:e2e`                                                  |
+| Static checks     | Prettier formatting, ESLint rules (including raw-SQL ban), TypeScript strict build                           | `pnpm format:check`, `pnpm lint`, `pnpm typecheck`, `pnpm build` |
+
+---
 
 ## Project structure
 
@@ -157,6 +227,8 @@ tool-care/
 └── .github/          GitHub Actions CI verification workflow
 ```
 
+---
+
 ## Documentation
 
 Engineering decisions and per-phase change records are maintained in [CHANGELOG.md](CHANGELOG.md) and [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md). Full documentation under `docs/`:
@@ -171,6 +243,8 @@ Engineering decisions and per-phase change records are maintained in [CHANGELOG.
 | Quality, Ops & Release   | [TEST_PLAN.md](docs/TEST_PLAN.md), [UAT_PLAN.md](docs/UAT_PLAN.md), [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md), [BACKUP_RECOVERY_PLAN.md](docs/BACKUP_RECOVERY_PLAN.md), [RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md), [RISK_REGISTER.md](docs/RISK_REGISTER.md) |
 | Audits & Reviews         | [CODE_REVIEW.md](docs/CODE_REVIEW.md), [REPO_AUDIT.md](docs/REPO_AUDIT.md)                                                                                                                                                                                                 |
 
+---
+
 ## Roadmap
 
 Items below are **Planned** (from [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP.md)):
@@ -179,19 +253,27 @@ Items below are **Planned** (from [docs/FEATURE_ROADMAP.md](docs/FEATURE_ROADMAP
 - **V1.2 (Planned):** Indonesian language UI, approval-step investigations, general equipment attachments (manuals, photos), notification digests.
 - **Future (Planned):** Machine/factory asset management, batch traceability, external calibration provider integrations, multi-site tenancy, native mobile apps, barcode/QR label generation.
 
+---
+
 ## Status
 
 This project is in local development. It has not been deployed to a production environment. Production use requires the owner actions in [docs/RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md), including a staging environment, TLS configuration, and an independent security review.
 
+---
+
 ## Compliance note
 
 ToolCare supports record-keeping workflows relevant to ISO 9001:2015, IATF 16949:2016 and ISO/IEC 17025 practices. It does not by itself make an organization compliant or accredited.
+
+---
 
 ## Author and contact
 
 - **Name:** `[Owner Name]`
 - **LinkedIn:** `<LinkedIn URL>`
 - **Email:** `<email@example.com>`
+
+---
 
 ## License
 
