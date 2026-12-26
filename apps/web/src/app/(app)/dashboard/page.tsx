@@ -1,24 +1,27 @@
-import { LayoutDashboard } from 'lucide-react';
-import type { Metadata } from 'next';
-import { EmptyState } from '@/components/ui/empty-state';
+import { hasPermission } from '@toolcare/domain';
+import { DashboardClient } from '@/components/dashboard/dashboard-client';
 import { PageHeader } from '@/components/ui/page-header';
-import { t } from '@/i18n';
+import { getCalibrationTrends, getDashboardSummary } from '@/server/dashboard-service';
+import { getEnv } from '@/server/env';
+import { requireActiveSession } from '@/server/page-auth';
 
-export const metadata: Metadata = { title: t('dashboard.title') };
+export default async function DashboardPage() {
+  const session = await requireActiveSession('dashboard:read');
+  const isAdmin = hasPermission(session.user.role, 'audit:read');
+  const [summary, trends] = await Promise.all([
+    getDashboardSummary({ includeAdminMetrics: isAdmin }),
+    getCalibrationTrends(12),
+  ]);
 
-/**
- * Phase P1 placeholder. No numbers are shown on purpose: every dashboard figure must be computed
- * from database records (DASHBOARD_DESIGN section 1), and that query layer arrives in phase P8.
- */
-export default function DashboardPage() {
   return (
-    <>
-      <PageHeader title={t('dashboard.title')} />
-      <EmptyState
-        icon={LayoutDashboard}
-        title={t('dashboard.empty.title')}
-        description={t('dashboard.empty.body')}
+    <div className="flex flex-col gap-2">
+      <PageHeader title="Dashboard" />
+      <DashboardClient
+        summary={summary}
+        trends={trends}
+        timeZone={getEnv().APP_TIME_ZONE}
+        showAdminBanner={isAdmin}
       />
-    </>
+    </div>
   );
 }
