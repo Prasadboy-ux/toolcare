@@ -95,15 +95,26 @@ export function NotificationsClient({
         </p>
       ) : null}
 
-      <section className="border-border shadow-card rounded-(--radius-card) border bg-white p-5">
-        <h2 className="text-navy mb-3 flex items-center gap-2 text-base font-semibold">
+      <section className="border-border rounded-(--radius-card) border bg-white p-6">
+        <h2 className="text-navy mb-4 flex items-center gap-2 text-base font-semibold">
           <Bell size={16} aria-hidden="true" />
           Your notifications
         </h2>
         {loading ? (
-          <p className="text-muted py-6 text-sm">Loading…</p>
+          <div className="flex flex-col gap-3 py-4" aria-hidden="true">
+            <div className="bg-bg h-4 w-2/3 rounded" />
+            <div className="bg-bg h-4 w-1/2 rounded" />
+          </div>
         ) : rows.length === 0 ? (
-          <p className="text-muted py-6 text-sm">You have no notifications yet.</p>
+          <div className="flex flex-col items-center gap-2 py-8 text-center">
+            <div className="bg-bg text-muted border-border flex size-10 items-center justify-center rounded-full border">
+              <Bell size={18} aria-hidden="true" />
+            </div>
+            <p className="text-navy text-sm font-medium">You are all caught up</p>
+            <p className="text-muted text-sm">
+              Calibration reminders and alert notices assigned to you will appear here.
+            </p>
+          </div>
         ) : (
           <ul className="divide-border divide-y text-sm">
             {rows.map((n) => (

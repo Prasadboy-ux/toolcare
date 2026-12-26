@@ -162,19 +162,44 @@ export function AuditLogsClient({ canExport, timeZone }: AuditLogsClientProps) {
         role="region"
         aria-label="Audit logs table"
         tabIndex={0}
-        className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        className="border-border max-h-[70vh] overflow-auto rounded-(--radius-card) border bg-white"
       >
-        <table className="w-full text-left text-sm">
-          <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+        <table className="w-full border-separate border-spacing-0 text-left text-sm">
+          <thead>
             <tr>
-              <th className="px-4 py-3 font-medium">Date</th>
-              <th className="px-4 py-3 font-medium">Actor</th>
-              <th className="px-4 py-3 font-medium">Action</th>
-              <th className="px-4 py-3 font-medium">Entity</th>
-              <th className="px-4 py-3 font-medium">Details</th>
+              <th
+                scope="col"
+                className="border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-xs font-semibold whitespace-nowrap"
+              >
+                Date
+              </th>
+              <th
+                scope="col"
+                className="border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-xs font-semibold whitespace-nowrap"
+              >
+                Actor
+              </th>
+              <th
+                scope="col"
+                className="border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-xs font-semibold whitespace-nowrap"
+              >
+                Action
+              </th>
+              <th
+                scope="col"
+                className="border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-xs font-semibold whitespace-nowrap"
+              >
+                Entity
+              </th>
+              <th
+                scope="col"
+                className="border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-xs font-semibold whitespace-nowrap"
+              >
+                Details
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-border divide-y">
+          <tbody>
             {loading ? (
               <tr>
                 <td colSpan={5} className="text-muted px-4 py-8 text-center">
@@ -189,16 +214,23 @@ export function AuditLogsClient({ canExport, timeZone }: AuditLogsClientProps) {
               </tr>
             ) : (
               rows.map((row) => (
-                <tr key={row.id} className="align-top">
-                  <td className="text-navy px-4 py-3 whitespace-nowrap">
+                <tr
+                  key={row.id}
+                  className="hover:bg-bg/50 align-top transition-colors duration-150"
+                >
+                  <td className="border-border text-navy border-b px-4 py-3 whitespace-nowrap tabular-nums">
                     {formatDate(new Date(row.occurredAt), timeZone)}
                   </td>
-                  <td className="text-navy px-4 py-3">{row.actorName ?? 'System'}</td>
-                  <td className="text-navy px-4 py-3 font-mono text-xs font-semibold">
+                  <td className="border-border text-navy border-b px-4 py-3">
+                    {row.actorName ?? 'System'}
+                  </td>
+                  <td className="border-border text-navy border-b px-4 py-3 font-mono text-xs font-semibold">
                     {row.action}
                   </td>
-                  <td className="text-muted px-4 py-3 text-xs">{row.entityType}</td>
-                  <td className="px-4 py-3 text-xs">
+                  <td className="border-border text-muted border-b px-4 py-3 text-xs">
+                    {row.entityType}
+                  </td>
+                  <td className="border-border border-b px-4 py-3 text-xs">
                     {row.summary ? (
                       <button
                         type="button"

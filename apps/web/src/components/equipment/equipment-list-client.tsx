@@ -1,14 +1,16 @@
 'use client';
 
-import { Download, Plus } from 'lucide-react';
+import { Download, Gauge, Plus, SlidersHorizontal, X } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { EQUIPMENT_STATUSES, formatCalendarDate, type EquipmentStatus } from '@toolcare/domain';
 import { buttonClasses } from '@/components/ui/button';
 import { FormField, inputClasses, selectClasses } from '@/components/ui/form-field';
 import { Pagination } from '@/components/ui/pagination';
+import { SortableTh, TableSkeletonRows, type SortDirection } from '@/components/ui/sortable-table';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { apiRequest } from '@/lib/api-client';
+import type { EquipmentSortField } from '@/server/equipment-service';
 
 interface EquipmentItem {
   id: string;
@@ -53,7 +55,7 @@ export function EquipmentListClient({
   initialCategoryId = '',
   initialRestrictedOnly = '',
 }: EquipmentListClientProps) {
-  const [rows, setRows] = useState<EquipmentItem[]>([]);
+  const [rows, setRows] = useState<EquipmentItem[] | null>(null);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState(initialSearch);
@@ -61,12 +63,24 @@ export function EquipmentListClient({
   const [departmentId, setDepartmentId] = useState(initialDepartmentId);
   const [locationId, setLocationId] = useState(initialLocationId);
   const [categoryId, setCategoryId] = useState(initialCategoryId);
-  const [restrictedOnly] = useState<'' | 'true' | 'false'>(initialRestrictedOnly);
+  const [restrictedOnly, setRestrictedOnly] = useState<'' | 'true' | 'false'>(
+    initialRestrictedOnly,
+  );
+  const [sortBy, setSortBy] = useState<EquipmentSortField | null>('equipmentCode');
+  const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  const [sortAnnouncement, setSortAnnouncement] = useState('');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+
   const [departments, setDepartments] = useState<Option[]>([]);
   const [locations, setLocations] = useState<Option[]>([]);
   const [categories, setCategories] = useState<Option[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [fetching, setFetching] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const activeFilterCount = [status, departmentId, locationId, categoryId, restrictedOnly].filter(
+    Boolean,
+  ).length;
+  const hasAnyFilter = Boolean(search.trim()) || activeFilterCount > 0;
 
   useEffect(() => {
     let cancelled = false;
@@ -94,12 +108,16 @@ export function EquipmentListClient({
     if (locationId) qs.set('locationId', locationId);
     if (categoryId) qs.set('categoryId', categoryId);
     if (restrictedOnly) qs.set('restrictedOnly', restrictedOnly);
+    if (sortBy) {
+      qs.set('sortBy', sortBy);
+      qs.set('sortDir', sortDir);
+    }
 
     void apiRequest<{ data: EquipmentItem[]; meta: { total: number } }>(
       `/api/v1/equipment?${qs.toString()}`,
     ).then((res) => {
       if (cancelled) return;
-      setLoading(false);
+      setFetching(false);
       if (!res.ok) {
         setError(res.error.message);
         return;
@@ -112,7 +130,35 @@ export function EquipmentListClient({
     return () => {
       cancelled = true;
     };
-  }, [page, search, status, departmentId, locationId, categoryId, restrictedOnly]);
+  }, [page, search, status, departmentId, locationId, categoryId, restrictedOnly, sortBy, sortDir]);
+
+  function handleSort(key: EquipmentSortField, label: string) {
+    setPage(1);
+    setFetching(true);
+    if (sortBy !== key) {
+      setSortBy(key);
+      setSortDir('asc');
+      setSortAnnouncement(`Sorted by ${label}, ascending.`);
+    } else if (sortDir === 'asc') {
+      setSortDir('desc');
+      setSortAnnouncement(`Sorted by ${label}, descending.`);
+    } else {
+      setSortBy('equipmentCode');
+      setSortDir('asc');
+      setSortAnnouncement('Sort reset to code, ascending.');
+    }
+  }
+
+  function clearFilters() {
+    setPage(1);
+    setSearch('');
+    setStatus('');
+    setDepartmentId('');
+    setLocationId('');
+    setCategoryId('');
+    setRestrictedOnly('');
+    setFetching(true);
+  }
 
   const exportParams = new URLSearchParams();
   if (search.trim()) exportParams.set('search', search.trim());
@@ -123,10 +169,45 @@ export function EquipmentListClient({
   if (restrictedOnly) exportParams.set('restrictedOnly', restrictedOnly);
   const exportHref = `/api/v1/equipment/export.csv${exportParams.toString() ? `?${exportParams.toString()}` : ''}`;
 
+  const instrumentCountLabel =
+    total === 1 ? '1 active instrument' : `${total.toLocaleString()} active instruments`;
+
+  const renderEmptyMessage = () => (
+    <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">
+      <div className="bg-bg text-navy border-border flex size-10 items-center justify-center rounded-full border">
+        <Gauge size={20} aria-hidden="true" />
+      </div>
+      {hasAnyFilter ? (
+        <>
+          <p className="text-navy text-sm font-semibold">No matching equipment</p>
+          <p className="text-muted text-sm">
+            Try adjusting or clearing your search and active filters.
+          </p>
+          <button type="button" onClick={clearFilters} className={buttonClasses('secondary')}>
+            Clear filters
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="text-navy text-sm font-semibold">No equipment registered yet</p>
+          <p className="text-muted text-sm">
+            Add your first measuring instrument to track calibration schedules and status.
+          </p>
+          {canCreate ? (
+            <Link href="/equipment/new" className={buttonClasses('primary')}>
+              <Plus size={16} aria-hidden="true" />
+              Add equipment
+            </Link>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-muted text-sm">{total} active instruments</p>
+        <p className="text-muted text-sm tabular-nums">{instrumentCountLabel}</p>
         <div className="flex flex-wrap items-center gap-2">
           {canExport ? (
             <a href={exportHref} className={buttonClasses('secondary')}>
@@ -143,135 +224,234 @@ export function EquipmentListClient({
         </div>
       </div>
 
-      <div className="border-border shadow-card grid gap-3 rounded-(--radius-card) border bg-white p-4 sm:grid-cols-2 lg:grid-cols-5">
-        <FormField id="eq-search" label="Search">
-          <input
-            id="eq-search"
-            type="search"
-            value={search}
-            onChange={(e) => {
-              setPage(1);
-              setSearch(e.target.value);
-            }}
-            placeholder="Code, name, serial…"
-            className={inputClasses}
-          />
-        </FormField>
-        <FormField id="eq-status" label="Status">
-          <select
-            id="eq-status"
-            value={status}
-            onChange={(e) => {
-              setPage(1);
-              setStatus(e.target.value);
-            }}
-            className={selectClasses}
+      {/* Filter bar: Search inline on mobile with collapsible Filters toggle */}
+      <div className="border-border flex flex-col gap-4 rounded-(--radius-card) border bg-white p-4">
+        <div className="flex items-end gap-2 md:hidden">
+          <FormField id="eq-search-mobile" label="Search" className="flex-1">
+            <input
+              id="eq-search-mobile"
+              type="search"
+              value={search}
+              onChange={(e) => {
+                setPage(1);
+                setSearch(e.target.value);
+                setFetching(true);
+              }}
+              placeholder="Code, name, serial…"
+              className={inputClasses}
+            />
+          </FormField>
+          <button
+            type="button"
+            aria-expanded={mobileFiltersOpen}
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+            className={buttonClasses('secondary')}
           >
-            <option value="">All statuses</option>
-            {EQUIPMENT_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {s.replace(/_/g, ' ')}
-              </option>
-            ))}
-          </select>
-        </FormField>
-        <FormField id="eq-dept" label="Department">
-          <select
-            id="eq-dept"
-            value={departmentId}
-            onChange={(e) => {
-              setPage(1);
-              setDepartmentId(e.target.value);
-            }}
-            className={selectClasses}
-          >
-            <option value="">All departments</option>
-            {departments.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
-        </FormField>
-        <FormField id="eq-loc" label="Location">
-          <select
-            id="eq-loc"
-            value={locationId}
-            onChange={(e) => {
-              setPage(1);
-              setLocationId(e.target.value);
-            }}
-            className={selectClasses}
-          >
-            <option value="">All locations</option>
-            {locations.map((l) => (
-              <option key={l.id} value={l.id}>
-                {l.name}
-              </option>
-            ))}
-          </select>
-        </FormField>
-        <FormField id="eq-cat" label="Category">
-          <select
-            id="eq-cat"
-            value={categoryId}
-            onChange={(e) => {
-              setPage(1);
-              setCategoryId(e.target.value);
-            }}
-            className={selectClasses}
-          >
-            <option value="">All categories</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
-            ))}
-          </select>
-        </FormField>
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            <span>{activeFilterCount > 0 ? `Filters (${activeFilterCount})` : 'Filters'}</span>
+          </button>
+        </div>
+
+        <div
+          className={`grid gap-4 md:grid-cols-3 lg:grid-cols-6 ${
+            mobileFiltersOpen ? 'grid' : 'hidden md:grid'
+          }`}
+        >
+          <FormField id="eq-search" label="Search" className="hidden md:flex">
+            <input
+              id="eq-search"
+              type="search"
+              value={search}
+              onChange={(e) => {
+                setPage(1);
+                setSearch(e.target.value);
+                setFetching(true);
+              }}
+              placeholder="Code, name, serial…"
+              className={inputClasses}
+            />
+          </FormField>
+          <FormField id="eq-status" label="Status">
+            <select
+              id="eq-status"
+              value={status}
+              onChange={(e) => {
+                setPage(1);
+                setStatus(e.target.value);
+                setFetching(true);
+              }}
+              className={selectClasses}
+            >
+              <option value="">All statuses</option>
+              {EQUIPMENT_STATUSES.map((s) => (
+                <option key={s} value={s}>
+                  {s.replace(/_/g, ' ')}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField id="eq-restriction" label="Restriction">
+            <select
+              id="eq-restriction"
+              value={restrictedOnly}
+              onChange={(e) => {
+                setPage(1);
+                setRestrictedOnly(e.target.value as '' | 'true' | 'false');
+                setFetching(true);
+              }}
+              className={selectClasses}
+            >
+              <option value="">All</option>
+              <option value="true">Restricted only</option>
+              <option value="false">Unrestricted only</option>
+            </select>
+          </FormField>
+          <FormField id="eq-dept" label="Department">
+            <select
+              id="eq-dept"
+              value={departmentId}
+              onChange={(e) => {
+                setPage(1);
+                setDepartmentId(e.target.value);
+                setFetching(true);
+              }}
+              className={selectClasses}
+            >
+              <option value="">All departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField id="eq-loc" label="Location">
+            <select
+              id="eq-loc"
+              value={locationId}
+              onChange={(e) => {
+                setPage(1);
+                setLocationId(e.target.value);
+                setFetching(true);
+              }}
+              className={selectClasses}
+            >
+              <option value="">All locations</option>
+              {locations.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.name}
+                </option>
+              ))}
+            </select>
+          </FormField>
+          <FormField id="eq-cat" label="Category">
+            <select
+              id="eq-cat"
+              value={categoryId}
+              onChange={(e) => {
+                setPage(1);
+                setCategoryId(e.target.value);
+                setFetching(true);
+              }}
+              className={selectClasses}
+            >
+              <option value="">All categories</option>
+              {categories.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </FormField>
+        </div>
+
+        {hasAnyFilter ? (
+          <div className="flex justify-end">
+            <button type="button" onClick={clearFilters} className={buttonClasses('ghost')}>
+              <X size={14} aria-hidden="true" />
+              Clear filters
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {error ? (
-        <p role="alert" className="text-status-overdue text-sm font-medium">
+        <p
+          role="alert"
+          className="bg-status-overdue-bg text-status-overdue rounded-lg px-4 py-3 text-sm font-medium"
+        >
           {error}
         </p>
       ) : null}
 
-      {/* Desktop / tablet table */}
+      {/* Desktop / tablet sortable sticky-header table */}
       <div
         role="region"
         aria-label="Equipment table"
         tabIndex={0}
-        className="border-border shadow-card hidden overflow-x-auto rounded-(--radius-card) border bg-white md:block"
+        className="border-border hidden max-h-[70vh] overflow-auto rounded-(--radius-card) border bg-white md:block"
       >
-        <table className="w-full text-left text-sm">
-          <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+        <span className="sr-only" aria-live="polite">
+          {sortAnnouncement}
+        </span>
+        <table className="w-full border-separate border-spacing-0 text-left text-sm">
+          <thead>
             <tr>
-              <th className="px-4 py-3 font-medium">Code</th>
-              <th className="px-4 py-3 font-medium">Instrument</th>
-              <th className="px-4 py-3 font-medium">Department</th>
-              <th className="px-4 py-3 font-medium">Location</th>
-              <th className="px-4 py-3 font-medium">Next due</th>
-              <th className="px-4 py-3 font-medium">Status</th>
+              <SortableTh
+                sortKey="equipmentCode"
+                label="Code"
+                activeKey={sortBy}
+                direction={sortDir}
+                onSort={handleSort}
+              />
+              <SortableTh
+                sortKey="name"
+                label="Instrument"
+                activeKey={sortBy}
+                direction={sortDir}
+                onSort={handleSort}
+              />
+              <SortableTh
+                sortKey="department"
+                label="Department"
+                activeKey={sortBy}
+                direction={sortDir}
+                onSort={handleSort}
+              />
+              <SortableTh
+                sortKey="location"
+                label="Location"
+                activeKey={sortBy}
+                direction={sortDir}
+                onSort={handleSort}
+              />
+              <SortableTh
+                sortKey="nextDueDate"
+                label="Next due"
+                activeKey={sortBy}
+                direction={sortDir}
+                onSort={handleSort}
+              />
+              <SortableTh
+                sortKey="currentStatus"
+                label="Status"
+                activeKey={sortBy}
+                direction={sortDir}
+                onSort={handleSort}
+              />
             </tr>
           </thead>
-          <tbody className="divide-border divide-y">
-            {loading ? (
-              <tr>
-                <td colSpan={6} className="text-muted px-4 py-8 text-center">
-                  Loading…
-                </td>
-              </tr>
+          <tbody className={fetching && rows !== null ? 'opacity-60 transition-opacity' : ''}>
+            {rows === null ? (
+              <TableSkeletonRows columns={6} />
             ) : rows.length === 0 ? (
               <tr>
-                <td colSpan={6} className="text-muted px-4 py-8 text-center">
-                  No matching equipment records found.
-                </td>
+                <td colSpan={6}>{renderEmptyMessage()}</td>
               </tr>
             ) : (
               rows.map((item) => (
-                <tr key={item.id} className="hover:bg-bg/50">
-                  <td className="px-4 py-3 font-mono text-xs font-semibold">
+                <tr key={item.id} className="hover:bg-bg/50 transition-colors duration-150">
+                  <td className="border-border border-b px-4 py-3 font-mono text-xs font-semibold whitespace-nowrap">
                     <Link
                       href={`/equipment/${item.id}`}
                       className="text-royal-strong hover:underline"
@@ -279,22 +459,26 @@ export function EquipmentListClient({
                       {item.equipmentCode}
                     </Link>
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="border-border border-b px-4 py-3">
                     <div className="text-navy font-medium">{item.name}</div>
                     <div className="text-muted text-xs">
                       {item.manufacturer} {item.model} · S/N {item.serialNumber}
                     </div>
                   </td>
-                  <td className="text-navy px-4 py-3">{item.departmentName}</td>
-                  <td className="text-muted px-4 py-3">{item.locationName}</td>
-                  <td className="text-navy px-4 py-3 whitespace-nowrap">
+                  <td className="border-border text-navy border-b px-4 py-3">
+                    {item.departmentName}
+                  </td>
+                  <td className="border-border text-muted border-b px-4 py-3">
+                    {item.locationName}
+                  </td>
+                  <td className="border-border text-navy border-b px-4 py-3 whitespace-nowrap tabular-nums">
                     {item.calibrationRequired && item.nextDueDate
                       ? formatCalendarDate(item.nextDueDate)
                       : item.calibrationRequired
                         ? 'Not yet calibrated'
                         : 'Not required'}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="border-border border-b px-4 py-3">
                     <StatusBadge status={item.currentStatus} restricted={item.restrictedUse} />
                   </td>
                 </tr>
@@ -305,19 +489,26 @@ export function EquipmentListClient({
       </div>
 
       {/* Mobile card list (375px) */}
-      <div className="flex flex-col gap-3 md:hidden">
-        {loading ? (
-          <p className="text-muted py-6 text-center text-sm">Loading…</p>
+      <div
+        className={`flex flex-col gap-3 md:hidden ${
+          fetching && rows !== null ? 'opacity-60 transition-opacity' : ''
+        }`}
+      >
+        {rows === null ? (
+          <div className="border-border rounded-(--radius-card) border bg-white p-4">
+            <div className="bg-bg h-4 w-24 rounded" />
+            <div className="bg-bg mt-2 h-4 w-48 rounded" />
+          </div>
         ) : rows.length === 0 ? (
-          <p className="text-muted py-6 text-center text-sm">
-            No matching equipment records found.
-          </p>
+          <div className="border-border rounded-(--radius-card) border bg-white">
+            {renderEmptyMessage()}
+          </div>
         ) : (
           rows.map((item) => (
             <Link
               key={item.id}
               href={`/equipment/${item.id}`}
-              className="border-border shadow-card flex flex-col gap-2 rounded-(--radius-card) border bg-white p-4"
+              className="border-border hover:border-royal/50 flex flex-col gap-2 rounded-(--radius-card) border bg-white p-4 transition-colors duration-150"
             >
               <div className="flex items-start justify-between gap-2">
                 <span className="text-royal-strong font-mono text-xs font-semibold">
@@ -331,7 +522,7 @@ export function EquipmentListClient({
               </div>
               <div className="text-muted text-xs">
                 Next due:{' '}
-                <span className="text-navy font-medium">
+                <span className="text-navy font-medium tabular-nums">
                   {item.calibrationRequired && item.nextDueDate
                     ? formatCalendarDate(item.nextDueDate)
                     : item.calibrationRequired

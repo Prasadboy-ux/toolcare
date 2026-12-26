@@ -1,12 +1,18 @@
 'use client';
 
-import { Download, Trash2, Upload } from 'lucide-react';
+import { Download, FileCheck2, Trash2, Upload } from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { formatDate } from '@toolcare/domain';
 import { buttonClasses } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FormField, selectClasses } from '@/components/ui/form-field';
+import {
+  SortableTh,
+  TableSkeletonRows,
+  compareNullableValues,
+  useTableSort,
+} from '@/components/ui/sortable-table';
 import { apiRequest, type ApiClientError } from '@/lib/api-client';
 import type { CertificateDto } from '@/server/certificates-service';
 
@@ -44,23 +50,31 @@ function formatUploadError(error: ApiClientError): string {
 
 export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsClientProps) {
   const fileRef = useRef<HTMLInputElement>(null);
-  const [rows, setRows] = useState<CertificateDto[]>([]);
+  const [rows, setRows] = useState<CertificateDto[] | null>(null);
   const [equipmentOptions, setEquipmentOptions] = useState<EquipmentOption[]>([]);
   const [equipmentId, setEquipmentId] = useState('');
-  const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [withdrawing, setWithdrawing] = useState<CertificateDto | null>(null);
+  const { sort, toggleSort, announcement } = useTableSort<
+    'originalFilename' | 'equipmentCode' | 'sizeBytes' | 'uploadedAt'
+  >('uploadedAt', 'desc');
+
+  const sortedRows = useMemo(() => {
+    if (!rows) return null;
+    if (!sort.key) return rows;
+    return [...rows].sort((a, b) => compareNullableValues(a[sort.key!], b[sort.key!], sort.dir));
+  }, [rows, sort]);
 
   useEffect(() => {
     let cancelled = false;
     void apiRequest<{ data: CertificateDto[] }>('/api/v1/certificates').then((res) => {
       if (cancelled) return;
-      setLoading(false);
       if (!res.ok) {
         setError(res.error.message);
+        setRows([]);
         return;
       }
       setRows(res.data.data);
@@ -171,12 +185,18 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
       ) : null}
 
       {error ? (
-        <p role="alert" className="bg-status-overdue-bg text-status-overdue rounded-lg px-4 py-3 text-sm font-medium">
+        <p
+          role="alert"
+          className="bg-status-overdue-bg text-status-overdue rounded-lg px-4 py-3 text-sm font-medium"
+        >
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="bg-status-available-bg text-status-available rounded-lg px-4 py-3 text-sm font-medium">
+        <p
+          role="status"
+          className="bg-status-available-bg text-status-available rounded-lg px-4 py-3 text-sm font-medium"
+        >
           {notice}
         </p>
       ) : null}
@@ -185,43 +205,68 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
         role="region"
         aria-label="Certificates table"
         tabIndex={0}
-        className="border-border overflow-x-auto rounded-(--radius-card) border bg-white"
+        className="border-border max-h-[70vh] overflow-auto rounded-(--radius-card) border bg-white"
       >
+        <span className="sr-only" aria-live="polite">
+          {announcement}
+        </span>
         <table className="w-full border-separate border-spacing-0 text-left text-sm">
-          <thead className="sticky top-0 z-10 bg-bg">
+          <thead>
             <tr>
-              <th className="border-border text-muted border-b px-4 py-3 text-xs font-semibold">
-                Filename
-              </th>
-              <th className="border-border text-muted border-b px-4 py-3 text-xs font-semibold">
-                Equipment
-              </th>
-              <th className="border-border text-muted border-b px-4 py-3 text-right text-xs font-semibold">
-                Size (KB)
-              </th>
-              <th className="border-border text-muted border-b px-4 py-3 text-xs font-semibold">
-                Uploaded
-              </th>
-              <th className="border-border text-muted border-b px-4 py-3 text-right text-xs font-semibold">
+              <SortableTh
+                sortKey="originalFilename"
+                label="Filename"
+                activeKey={sort.key}
+                direction={sort.dir}
+                onSort={toggleSort}
+              />
+              <SortableTh
+                sortKey="equipmentCode"
+                label="Equipment"
+                activeKey={sort.key}
+                direction={sort.dir}
+                onSort={toggleSort}
+              />
+              <SortableTh
+                sortKey="sizeBytes"
+                label="Size (KB)"
+                align="right"
+                activeKey={sort.key}
+                direction={sort.dir}
+                onSort={toggleSort}
+              />
+              <SortableTh
+                sortKey="uploadedAt"
+                label="Uploaded"
+                activeKey={sort.key}
+                direction={sort.dir}
+                onSort={toggleSort}
+              />
+              <th
+                scope="col"
+                className="border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-right text-xs font-semibold whitespace-nowrap"
+              >
                 Actions
               </th>
             </tr>
           </thead>
           <tbody>
-            {loading ? (
+            {sortedRows === null ? (
+              <TableSkeletonRows columns={5} rows={4} />
+            ) : sortedRows.length === 0 ? (
               <tr>
-                <td colSpan={5} className="text-muted px-4 py-8 text-center">
-                  Loading…
-                </td>
-              </tr>
-            ) : rows.length === 0 ? (
-              <tr>
-                <td colSpan={5} className="text-muted px-4 py-8 text-center">
-                  No certificates uploaded yet.
+                <td colSpan={5} className="px-6 py-12 text-center">
+                  <div className="flex flex-col items-center gap-2">
+                    <FileCheck2 size={24} className="text-muted" aria-hidden="true" />
+                    <p className="text-navy text-sm font-medium">No certificates uploaded yet</p>
+                    <p className="text-muted text-sm">
+                      Upload a PDF, JPEG, or PNG certificate above to archive it privately.
+                    </p>
+                  </div>
                 </td>
               </tr>
             ) : (
-              rows.map((cert) => (
+              sortedRows.map((cert) => (
                 <tr key={cert.id} className="hover:bg-bg/50 transition-colors duration-150">
                   <td className="border-border text-navy border-b px-4 py-3 font-medium">
                     {cert.originalFilename}
