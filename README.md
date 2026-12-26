@@ -8,7 +8,16 @@
   <strong>Know your equipment. Control your calibration.</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/Prasadboy-ux/toolcare/actions/workflows/ci.yml"><img src="https://github.com/Prasadboy-ux/toolcare/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/Next.js-16-000000?logo=next.js" alt="Next.js 16" />
+  <img src="https://img.shields.io/badge/PostgreSQL-16%2B-4169E1?logo=postgresql" alt="PostgreSQL 16+" />
+  <img src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript" alt="TypeScript strict" />
+</p>
+
 ToolCare is a secure enterprise web application for manufacturing companies to manage measuring instruments, calibration records, certificates, maintenance, and equipment status. It is a record-keeping tool: it does not make a company compliant with, or accredited to, any standard.
+
+**At a glance:** 33 App Router pages · 55 API route handlers · 7 phased PostgreSQL migrations · 29 specification docs · Vitest unit/integration tests + Playwright/axe-core E2E tests.
 
 **Status:** Phases P1–P10 implemented and verified locally, plus Part A & B debugging and UI/UX polish (pending remote CI, staging environment verification, penetration test, UAT, and owner/QA Manager sign-off). See [CHANGELOG.md](CHANGELOG.md), [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md), and [RELEASE_CHECKLIST.md](assets/docs/RELEASE_CHECKLIST.md).
 
@@ -126,3 +135,25 @@ Creates a custom-format `pg_dump` and SHA-256 manifest in `.local/backups/<times
 
 - No secrets in the repository. `.env.example` holds placeholders; values starting with `replace-with` are rejected at startup.
 - Migrations only ever run against the local development database. Nothing in this repository deploys anything.
+
+## Documentation
+
+The full specification and engineering record lives in [`assets/docs`](assets/docs):
+
+| Document                                                                                                                                          | What it covers                              |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| [PRD.md](assets/docs/PRD.md) / [BRD.md](assets/docs/BRD.md) / [MRD.md](assets/docs/MRD.md)                                                        | Product, business, and market requirements  |
+| [TRD.md](assets/docs/TRD.md) / [ARCHITECTURE.md](assets/docs/ARCHITECTURE.md)                                                                     | Technical design and system architecture    |
+| [DATABASE_DESIGN.md](assets/docs/DATABASE_DESIGN.md) / [API_SPECIFICATION.md](assets/docs/API_SPECIFICATION.md)                                   | Schema, roles, and REST API contract        |
+| [AUTHENTICATION_AUTHORIZATION.md](assets/docs/AUTHENTICATION_AUTHORIZATION.md) / [SECURITY_REQUIREMENTS.md](assets/docs/SECURITY_REQUIREMENTS.md) | RBAC, sessions, MFA, and security controls  |
+| [DESIGN_SPECIFICATION.md](assets/docs/DESIGN_SPECIFICATION.md) / [UI_UX_GUIDELINES.md](assets/docs/UI_UX_GUIDELINES.md)                           | Brand tokens, layout, and UI guidelines     |
+| [TEST_PLAN.md](assets/docs/TEST_PLAN.md) / [RELEASE_CHECKLIST.md](assets/docs/RELEASE_CHECKLIST.md)                                               | Verification strategy and release readiness |
+| [DEPLOYMENT_GUIDE.md](assets/docs/DEPLOYMENT_GUIDE.md) / [BACKUP_RECOVERY_PLAN.md](assets/docs/BACKUP_RECOVERY_PLAN.md)                           | Deployment and backup/restore procedures    |
+
+## Author
+
+Built by [Prasad](https://github.com/Prasadboy-ux). The brand logo and mark are in [`assets/logo`](assets/logo), with web-sized versions in [`apps/web/src/assets/brand`](apps/web/src/assets/brand).
+
+## License
+
+MIT — see [LICENSE](LICENSE).
