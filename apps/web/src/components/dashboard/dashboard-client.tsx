@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import { formatCalendarDate, formatDate, type EquipmentStatus } from '@toolcare/domain';
+import { formatCalendarDate, formatDate } from '@toolcare/domain';
 import { EmptyState } from '@/components/ui/empty-state';
 import { StatusBadge } from '@/components/ui/status-badge';
 import type { DashboardSummaryDto, DistributionStatus } from '@/server/dashboard-service';

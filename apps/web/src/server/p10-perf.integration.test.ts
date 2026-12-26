@@ -1,5 +1,5 @@
 import { performance } from 'node:perf_hooks';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { newUuidV7 } from '@toolcare/domain';
 import { GET as eqListGet } from '@/app/api/v1/equipment/route';
 import { GET as dashGet } from '@/app/api/v1/dashboard/summary/route';
@@ -25,6 +25,7 @@ function percentile(values: number[], p: number): number {
 describe('P10 performance benchmark with 5,000 equipment records', () => {
   let viewer: TestActor;
   let admin: TestActor;
+  let benchDeptId = '';
 
   beforeAll(async () => {
     await ensureTestRbacSeeded();
@@ -43,6 +44,7 @@ describe('P10 performance benchmark with 5,000 equipment records', () => {
         )
       ).json()) as { data: { id: string } }
     ).data.id;
+    benchDeptId = deptId;
     const locId = (
       (await (
         await callRoute(
@@ -90,6 +92,19 @@ describe('P10 performance benchmark with 5,000 equipment records', () => {
 
     for (let offset = 0; offset < batch.length; offset += 1000) {
       await db.equipment.createMany({ data: batch.slice(offset, offset + 1000) });
+    }
+  });
+
+  afterAll(async () => {
+    if (benchDeptId) {
+      await getDb().equipment.updateMany({
+        where: { departmentId: benchDeptId, deletedAt: null },
+        data: { deletedAt: new Date() },
+      });
+      await getDb().department.updateMany({
+        where: { id: benchDeptId, deletedAt: null },
+        data: { deletedAt: new Date() },
+      });
     }
   });
 

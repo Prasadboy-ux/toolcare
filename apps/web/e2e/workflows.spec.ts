@@ -5,6 +5,31 @@ const DEMO_PASS = process.env.DEV_SEED_PASSWORD ?? 'Demo-ToolCare-Pass-2026!';
 const QA_ENG = 'qaengineer@example.com';
 const QA_MGR = 'qamanager@example.com';
 
+const VALID_PDF = Buffer.from('%PDF-1.7\n%ToolCare E2E Certificate\n%%EOF');
+const VALID_JPEG = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+]);
+const VALID_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
+
+function attachConsoleGuard(page: Page): string[] {
+  const problems: string[] = [];
+  page.on('pageerror', (err) => {
+    problems.push(`pageerror: ${err.message}`);
+  });
+  page.on('console', (msg) => {
+    const type = msg.type();
+    if (type === 'error' || type === 'warning') {
+      const text = msg.text();
+      // Ignore expected 401/403 network logs from negative auth tests if any appear.
+      if (type === 'error' && /status of 401|status of 403/.test(text)) return;
+      problems.push(`console.${type}: ${text}`);
+    }
+  });
+  return problems;
+}
+
 async function signIn(page: Page, email: string, password = DEMO_PASS) {
   await page.goto('/login');
   await page.locator('input[name="identifier"]').fill(email);
@@ -33,7 +58,10 @@ async function signOut(page: Page, viaKeyboard = false) {
 }
 
 test.describe('WCAG 2.1 AA accessibility checks (axe-core)', () => {
-  test('login page has zero critical or serious axe violations', async ({ page }) => {
+  test('login page has zero critical or serious axe violations and zero console errors', async ({
+    page,
+  }) => {
+    const problems = attachConsoleGuard(page);
     await page.goto('/login');
     const results = await new AxeBuilder({ page })
       .withTags(['wcag2a', 'wcag2aa', 'wcag21aa'])
@@ -45,11 +73,13 @@ test.describe('WCAG 2.1 AA accessibility checks (axe-core)', () => {
       serious,
       JSON.stringify(serious.map((v) => ({ id: v.id, nodes: v.nodes.length }))),
     ).toEqual([]);
+    expect(problems).toEqual([]);
   });
 
-  test('authenticated core pages have zero critical or serious axe violations', async ({
+  test('authenticated core pages have zero critical or serious axe violations and zero console errors', async ({
     page,
   }) => {
+    const problems = attachConsoleGuard(page);
     await signIn(page, QA_ENG);
     const routes = [
       '/dashboard',
@@ -74,16 +104,18 @@ test.describe('WCAG 2.1 AA accessibility checks (axe-core)', () => {
         `${route}: ${JSON.stringify(serious.map((v) => ({ id: v.id, help: v.help })))}`,
       ).toEqual([]);
     }
+    expect(problems).toEqual([]);
   });
 });
 
-test.describe('end-to-end calibration & keyboard workflows (AC-UI-01..03)', () => {
-  test('full equipment -> PASS/FAIL calibration -> QA release -> maintenance -> dashboard -> cleanup', async ({
+test.describe('end-to-end calibration, certificate & keyboard workflows (AC-UI-01..03)', () => {
+  test('full equipment -> PASS/FAIL calibration -> QA release -> dashboard -> cleanup', async ({
     page,
     browserName,
   }, testInfo) => {
     // Run full mutating workflow once on desktop-1280 to avoid concurrent state collisions.
     test.skip(testInfo.project.name !== 'desktop-1280' || browserName !== 'chromium');
+    const problems = attachConsoleGuard(page);
 
     const code = `E2E-${Date.now().toString().slice(-6)}`;
     await signIn(page, QA_ENG);
@@ -146,9 +178,61 @@ test.describe('end-to-end calibration & keyboard workflows (AC-UI-01..03)', () =
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page).toHaveURL(/\/equipment$/);
     await signOut(page, true);
+    expect(problems).toEqual([]);
+  });
+
+  test('certificate upload & download E2E: PDF, JPEG, and PNG via /documents UI with unauth denial and withdrawal', async ({
+    page,
+    request,
+    browserName,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== 'desktop-1280' || browserName !== 'chromium');
+    const problems = attachConsoleGuard(page);
+
+    await signIn(page, QA_MGR);
+    await page.goto('/documents');
+    await page.waitForLoadState('networkidle');
+
+    const files = [
+      { name: 'e2e-cert.pdf', mimeType: 'application/pdf', buffer: VALID_PDF },
+      { name: 'e2e-photo.jpg', mimeType: 'image/jpeg', buffer: VALID_JPEG },
+      { name: 'e2e-scan.png', mimeType: 'image/png', buffer: VALID_PNG },
+    ];
+
+    for (const f of files) {
+      await page.locator('#cert-file').setInputFiles(f);
+      await page.getByRole('button', { name: 'Upload' }).click();
+      await expect(page.getByText(f.name, { exact: true })).toBeVisible();
+
+      const dlLink = page.getByRole('link', { name: `Download ${f.name}` });
+      const href = await dlLink.getAttribute('href');
+      expect(href).toBeTruthy();
+
+      // Authorized download via authenticated browser context returns exact bytes + headers.
+      const authDl = await page.request.get(href!);
+      expect(authDl.status()).toBe(200);
+      expect(authDl.headers()['content-type']).toBe(f.mimeType);
+      expect(authDl.headers()['content-disposition']).toContain(`attachment; filename="${f.name}"`);
+      expect(authDl.headers()['x-content-type-options']).toBe('nosniff');
+      expect(authDl.headers()['cache-control']).toBe('private, no-store');
+      expect(Buffer.from(await authDl.body())).toEqual(f.buffer);
+
+      // Unauthenticated request denied with 401.
+      const unauthDl = await request.get(href!);
+      expect(unauthDl.status()).toBe(401);
+
+      // Withdraw cleanly so /documents stays empty for subsequent runs.
+      await page.getByRole('button', { name: `Withdraw ${f.name}` }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Withdraw' }).click();
+      await expect(page.getByText(f.name, { exact: true })).toBeHidden();
+    }
+
+    await signOut(page, true);
+    expect(problems).toEqual([]);
   });
 
   test('AC-UI-03: keyboard-only login and logout work on all viewports', async ({ page }) => {
+    const problems = attachConsoleGuard(page);
     await page.goto('/login');
     await page.locator('input[name="identifier"]').focus();
     await page.keyboard.type(QA_ENG);
@@ -157,5 +241,6 @@ test.describe('end-to-end calibration & keyboard workflows (AC-UI-01..03)', () =
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/dashboard$/);
     await signOut(page, true);
+    expect(problems).toEqual([]);
   });
 });

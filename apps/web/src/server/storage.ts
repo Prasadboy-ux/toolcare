@@ -24,13 +24,13 @@ export function isValidStorageKey(key: string): boolean {
 
 /** Walks up from `startDir` looking for the monorepo root (`pnpm-workspace.yaml`). */
 export function findWorkspaceRoot(startDir: string = process.cwd()): string {
-  let current = path.resolve(startDir);
+  let current = path.resolve(/*turbopackIgnore: true*/ startDir);
   while (true) {
     if (existsSync(path.join(current, 'pnpm-workspace.yaml'))) {
       return current;
     }
     const parent = path.dirname(current);
-    if (parent === current) return path.resolve(startDir);
+    if (parent === current) return path.resolve(/*turbopackIgnore: true*/ startDir);
     current = parent;
   }
 }
@@ -40,10 +40,7 @@ export function findWorkspaceRoot(startDir: string = process.cwd()): string {
  * root (scripts, backup-restore) or from `apps/web` (Next.js server), and rejects paths inside
  * the public web root (`apps/web/public`).
  */
-export function resolveStorageRoot(
-  configuredPath: string,
-  cwd: string = process.cwd(),
-): string {
+export function resolveStorageRoot(configuredPath: string, cwd: string = process.cwd()): string {
   const workspaceRoot = findWorkspaceRoot(cwd);
   const resolved = path.isAbsolute(configuredPath)
     ? path.resolve(configuredPath)

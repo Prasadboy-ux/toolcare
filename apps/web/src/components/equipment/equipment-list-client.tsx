@@ -61,7 +61,7 @@ export function EquipmentListClient({
   const [departmentId, setDepartmentId] = useState(initialDepartmentId);
   const [locationId, setLocationId] = useState(initialLocationId);
   const [categoryId, setCategoryId] = useState(initialCategoryId);
-  const [restrictedOnly, setRestrictedOnly] = useState<'' | 'true' | 'false'>(initialRestrictedOnly);
+  const [restrictedOnly] = useState<'' | 'true' | 'false'>(initialRestrictedOnly);
   const [departments, setDepartments] = useState<Option[]>([]);
   const [locations, setLocations] = useState<Option[]>([]);
   const [categories, setCategories] = useState<Option[]>([]);
