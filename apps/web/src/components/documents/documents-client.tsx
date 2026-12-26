@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from 'react';
 import { formatDate } from '@toolcare/domain';
 import { buttonClasses } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
-import { apiRequest } from '@/lib/api-client';
+import { FormField, selectClasses } from '@/components/ui/form-field';
+import { apiRequest, type ApiClientError } from '@/lib/api-client';
 import type { CertificateDto } from '@/server/certificates-service';
 
 interface DocumentsClientProps {
@@ -15,15 +16,37 @@ interface DocumentsClientProps {
   timeZone: string;
 }
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie.match(/(?:^|;\s*)toolcare_csrf=([^;]+)/);
-  return match?.[1] ? decodeURIComponent(match[1]) : null;
+interface EquipmentOption {
+  id: string;
+  equipmentCode: string;
+  name: string;
+}
+
+function formatUploadError(error: ApiClientError): string {
+  const issue = error.details?.[0]?.issue;
+  switch (issue) {
+    case 'EMPTY_FILE':
+      return 'The selected file is empty. Choose a valid PDF, JPEG, or PNG certificate.';
+    case 'FILE_TOO_LARGE':
+      return 'The file exceeds the maximum allowed upload size.';
+    case 'DISALLOWED_EXTENSION':
+      return 'Only PDF (.pdf), JPEG (.jpg, .jpeg), and PNG (.png) files are accepted.';
+    case 'UNSUPPORTED_OR_MISMATCHED_MAGIC_BYTES':
+      return 'The file content does not match a valid PDF, JPEG, or PNG certificate.';
+    case 'not_found':
+      return 'The selected equipment record could not be found.';
+    case 'required':
+      return 'Select a PDF, JPEG, or PNG file to upload.';
+    default:
+      return error.message;
+  }
 }
 
 export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsClientProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<CertificateDto[]>([]);
+  const [equipmentOptions, setEquipmentOptions] = useState<EquipmentOption[]>([]);
+  const [equipmentId, setEquipmentId] = useState('');
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +70,17 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
     };
   }, [reloadTick]);
 
+  useEffect(() => {
+    if (!canUpload) return;
+    let cancelled = false;
+    void apiRequest<{ data: EquipmentOption[] }>('/api/v1/equipment?pageSize=100').then((res) => {
+      if (!cancelled && res.ok) setEquipmentOptions(res.data.data);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canUpload]);
+
   async function handleUpload(event: React.FormEvent) {
     event.preventDefault();
     const file = fileRef.current?.files?.[0];
@@ -60,25 +94,25 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
 
     const formData = new FormData();
     formData.set('file', file);
-    const csrf = readCsrfCookie();
-    const res = await fetch('/api/v1/certificates', {
+    if (equipmentId) formData.set('equipmentId', equipmentId);
+
+    const res = await apiRequest<{
+      data: CertificateDto;
+      meta?: { duplicateSha256Warning?: boolean };
+    }>('/api/v1/certificates', {
       method: 'POST',
-      headers: csrf ? { 'X-CSRF-Token': csrf } : undefined,
       body: formData,
     });
     setUploading(false);
 
     if (!res.ok) {
-      const payload = (await res.json().catch(() => null)) as {
-        error?: { message?: string };
-      } | null;
-      setError(payload?.error?.message ?? 'Upload failed.');
+      setError(formatUploadError(res.error));
       return;
     }
-    const payload = (await res.json()) as { meta?: { duplicateSha256Warning?: boolean } };
     if (fileRef.current) fileRef.current.value = '';
+    setEquipmentId('');
     setNotice(
-      payload.meta?.duplicateSha256Warning
+      res.data.meta?.duplicateSha256Warning
         ? 'Certificate uploaded. Note: a file with the same SHA-256 digest already exists.'
         : 'Certificate uploaded securely. Uploading a certificate does not change equipment status.',
     );
@@ -98,24 +132,37 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
   }
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
       {canUpload ? (
         <form
           onSubmit={(e) => void handleUpload(e)}
-          className="border-border shadow-card flex flex-wrap items-end gap-4 rounded-(--radius-card) border bg-white p-4"
+          noValidate
+          className="border-border grid gap-4 rounded-(--radius-card) border bg-white p-4 md:grid-cols-[1fr_minmax(14rem,20rem)_auto] md:items-end"
         >
-          <div className="flex flex-1 flex-col gap-1.5 min-w-56">
-            <label htmlFor="cert-file" className="text-navy text-sm font-medium">
-              Upload certificate (PDF, JPEG, or PNG)
-            </label>
+          <FormField id="cert-file" label="Certificate file (PDF, JPEG, or PNG)" required>
             <input
               ref={fileRef}
               id="cert-file"
               type="file"
               accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
-              className="text-sm"
+              className="border-input file:bg-bg file:text-navy min-h-11 w-full rounded-lg border bg-white px-3 py-2 text-sm file:me-3 file:rounded-md file:border-0 file:px-3 file:py-1 file:text-xs file:font-semibold md:min-h-10"
             />
-          </div>
+          </FormField>
+          <FormField id="cert-equipment" label="Equipment (optional)">
+            <select
+              id="cert-equipment"
+              value={equipmentId}
+              onChange={(e) => setEquipmentId(e.target.value)}
+              className={selectClasses}
+            >
+              <option value="">Standalone (unlinked)</option>
+              {equipmentOptions.map((eq) => (
+                <option key={eq.id} value={eq.id}>
+                  {eq.equipmentCode} — {eq.name}
+                </option>
+              ))}
+            </select>
+          </FormField>
           <button type="submit" disabled={uploading} className={buttonClasses('primary')}>
             <Upload size={16} aria-hidden="true" />
             {uploading ? 'Uploading…' : 'Upload'}
@@ -124,12 +171,12 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
       ) : null}
 
       {error ? (
-        <p role="alert" className="text-status-overdue text-sm font-medium">
+        <p role="alert" className="bg-status-overdue-bg text-status-overdue rounded-lg px-4 py-3 text-sm font-medium">
           {error}
         </p>
       ) : null}
       {notice ? (
-        <p role="status" className="text-status-available text-sm font-medium">
+        <p role="status" className="bg-status-available-bg text-status-available rounded-lg px-4 py-3 text-sm font-medium">
           {notice}
         </p>
       ) : null}
@@ -138,19 +185,29 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
         role="region"
         aria-label="Certificates table"
         tabIndex={0}
-        className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        className="border-border overflow-x-auto rounded-(--radius-card) border bg-white"
       >
-        <table className="w-full text-left text-sm">
-          <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+        <table className="w-full border-separate border-spacing-0 text-left text-sm">
+          <thead className="sticky top-0 z-10 bg-bg">
             <tr>
-              <th className="px-4 py-3 font-medium">Filename</th>
-              <th className="px-4 py-3 font-medium">Equipment</th>
-              <th className="px-4 py-3 font-medium">Size</th>
-              <th className="px-4 py-3 font-medium">Uploaded</th>
-              <th className="px-4 py-3 text-right font-medium">Actions</th>
+              <th className="border-border text-muted border-b px-4 py-3 text-xs font-semibold">
+                Filename
+              </th>
+              <th className="border-border text-muted border-b px-4 py-3 text-xs font-semibold">
+                Equipment
+              </th>
+              <th className="border-border text-muted border-b px-4 py-3 text-right text-xs font-semibold">
+                Size (KB)
+              </th>
+              <th className="border-border text-muted border-b px-4 py-3 text-xs font-semibold">
+                Uploaded
+              </th>
+              <th className="border-border text-muted border-b px-4 py-3 text-right text-xs font-semibold">
+                Actions
+              </th>
             </tr>
           </thead>
-          <tbody className="divide-border divide-y">
+          <tbody>
             {loading ? (
               <tr>
                 <td colSpan={5} className="text-muted px-4 py-8 text-center">
@@ -165,13 +222,15 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
               </tr>
             ) : (
               rows.map((cert) => (
-                <tr key={cert.id}>
-                  <td className="text-navy px-4 py-3 font-medium">{cert.originalFilename}</td>
-                  <td className="px-4 py-3">
+                <tr key={cert.id} className="hover:bg-bg/50 transition-colors duration-150">
+                  <td className="border-border text-navy border-b px-4 py-3 font-medium">
+                    {cert.originalFilename}
+                  </td>
+                  <td className="border-border border-b px-4 py-3">
                     {cert.equipmentId && cert.equipmentCode ? (
                       <Link
                         href={`/equipment/${cert.equipmentId}`}
-                        className="text-royal-strong font-mono text-xs hover:underline"
+                        className="text-royal-strong font-mono text-xs font-semibold hover:underline"
                       >
                         {cert.equipmentCode}
                       </Link>
@@ -179,16 +238,17 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
                       <span className="text-muted">Standalone</span>
                     )}
                   </td>
-                  <td className="text-muted px-4 py-3 whitespace-nowrap">
-                    {Math.max(1, Math.round(cert.sizeBytes / 1024))} KB
+                  <td className="border-border text-muted border-b px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                    {Math.max(1, Math.round(cert.sizeBytes / 1024))}
                   </td>
-                  <td className="text-muted px-4 py-3 whitespace-nowrap">
+                  <td className="border-border text-muted border-b px-4 py-3 whitespace-nowrap tabular-nums">
                     {formatDate(new Date(cert.uploadedAt), timeZone)}
                   </td>
-                  <td className="px-4 py-3">
+                  <td className="border-border border-b px-4 py-3">
                     <div className="flex justify-end gap-2">
                       <a
                         href={`/api/v1/certificates/${cert.id}/download`}
+                        aria-label={`Download ${cert.originalFilename}`}
                         className={buttonClasses('secondary')}
                       >
                         <Download size={14} aria-hidden="true" />
@@ -197,6 +257,7 @@ export function DocumentsClient({ canUpload, canDelete, timeZone }: DocumentsCli
                       {canDelete ? (
                         <button
                           type="button"
+                          aria-label={`Withdraw ${cert.originalFilename}`}
                           onClick={() => setWithdrawing(cert)}
                           className={buttonClasses('destructive')}
                         >

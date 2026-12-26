@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { newUuidV7 } from '@toolcare/domain';
@@ -19,6 +20,39 @@ const STORAGE_KEY_PATTERN = /^\d{4}\/\d{2}\/[0-9a-f-]{36}\.(pdf|jpg|png)$/;
 
 export function isValidStorageKey(key: string): boolean {
   return STORAGE_KEY_PATTERN.test(key) && !key.includes('..');
+}
+
+/** Walks up from `startDir` looking for the monorepo root (`pnpm-workspace.yaml`). */
+export function findWorkspaceRoot(startDir: string = process.cwd()): string {
+  let current = path.resolve(startDir);
+  while (true) {
+    if (existsSync(path.join(current, 'pnpm-workspace.yaml'))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return path.resolve(startDir);
+    current = parent;
+  }
+}
+
+/**
+ * Resolves STORAGE_PATH consistently regardless of whether the process runs from the repository
+ * root (scripts, backup-restore) or from `apps/web` (Next.js server), and rejects paths inside
+ * the public web root (`apps/web/public`).
+ */
+export function resolveStorageRoot(
+  configuredPath: string,
+  cwd: string = process.cwd(),
+): string {
+  const workspaceRoot = findWorkspaceRoot(cwd);
+  const resolved = path.isAbsolute(configuredPath)
+    ? path.resolve(configuredPath)
+    : path.resolve(workspaceRoot, configuredPath);
+  const publicWebRoot = path.resolve(workspaceRoot, 'apps', 'web', 'public');
+  if (resolved === publicWebRoot || resolved.startsWith(`${publicWebRoot}${path.sep}`)) {
+    throw new Error('STORAGE_PATH must be outside the public web root.');
+  }
+  return resolved;
 }
 
 export class LocalPrivateStorageAdapter implements StorageAdapter {
@@ -73,6 +107,6 @@ export class LocalPrivateStorageAdapter implements StorageAdapter {
 let cachedAdapter: StorageAdapter | undefined;
 
 export function getStorageAdapter(): StorageAdapter {
-  cachedAdapter ??= new LocalPrivateStorageAdapter(getEnv().STORAGE_PATH);
+  cachedAdapter ??= new LocalPrivateStorageAdapter(resolveStorageRoot(getEnv().STORAGE_PATH));
   return cachedAdapter;
 }

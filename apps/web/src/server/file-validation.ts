@@ -78,6 +78,16 @@ export function attachmentContentDisposition(filename: string): string {
   return `attachment; filename="${safe}"; filename*=UTF-8''${encoded}`;
 }
 
+const LEGACY_MIME_ALIASES: Readonly<Record<string, AllowedMimeType>> = {
+  'image/pjpeg': 'image/jpeg',
+  'image/x-png': 'image/png',
+};
+
+function normalizeDeclaredMime(raw: string): string {
+  const lower = raw.split(';')[0]!.trim().toLowerCase();
+  return LEGACY_MIME_ALIASES[lower] ?? lower;
+}
+
 export function validateCertificateUpload(input: {
   readonly rawFilename: string;
   readonly bytes: Buffer;
@@ -118,8 +128,8 @@ export function validateCertificateUpload(input: {
 
   if (
     input.declaredMimeType &&
-    input.declaredMimeType !== 'application/octet-stream' &&
-    input.declaredMimeType.toLowerCase() !== detectedMime
+    normalizeDeclaredMime(input.declaredMimeType) !== 'application/octet-stream' &&
+    normalizeDeclaredMime(input.declaredMimeType) !== detectedMime
   ) {
     return { ok: false, reason: 'UNSUPPORTED_OR_MISMATCHED_MAGIC_BYTES' };
   }

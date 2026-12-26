@@ -4,6 +4,7 @@ import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
 import { validateCertificateUpload } from './file-validation';
+import { getLogger } from './logger';
 import type { AuditActor } from './master-data-service';
 import { AppError } from './route-guard';
 import { getStorageAdapter, type StorageAdapter } from './storage';
@@ -170,7 +171,19 @@ export async function downloadCertificate(
   const row = await db.certificate.findFirst({ where: { id, deletedAt: null } });
   if (!row) throw new AppError('NOT_FOUND');
 
-  const bytes = await storage.get(row.storageKey);
+  let bytes: Buffer;
+  try {
+    bytes = await storage.get(row.storageKey);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      getLogger().warn(
+        { certificateId: row.id, requestId: actor.requestId },
+        'certificate file missing from private storage',
+      );
+      throw new AppError('NOT_FOUND');
+    }
+    throw error;
+  }
   await db.$transaction(async (tx) => {
     await writeAuditLog(tx, {
       actorUserId: actor.id,

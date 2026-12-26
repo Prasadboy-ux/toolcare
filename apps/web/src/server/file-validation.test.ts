@@ -39,6 +39,25 @@ describe('certificate file validation (AC-CRT-01, AC-CRT-02, AC-CRT-05)', () => 
         maxBytes: 1024,
       }).ok,
     ).toBe(true);
+
+    // Legacy Windows MIME aliases should pass when magic bytes match.
+    const pjpeg = validateCertificateUpload({
+      rawFilename: 'photo.jpeg',
+      bytes: VALID_JPEG,
+      maxBytes: 1024,
+      declaredMimeType: 'image/pjpeg',
+    });
+    expect(pjpeg.ok).toBe(true);
+    if (pjpeg.ok) expect(pjpeg.value.mimeType).toBe('image/jpeg');
+
+    const xpng = validateCertificateUpload({
+      rawFilename: 'scan.png',
+      bytes: VALID_PNG,
+      maxBytes: 1024,
+      declaredMimeType: 'image/x-png',
+    });
+    expect(xpng.ok).toBe(true);
+    if (xpng.ok) expect(xpng.value.mimeType).toBe('image/png');
   });
 
   it('rejects empty files and oversized files', () => {

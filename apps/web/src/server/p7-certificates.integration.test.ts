@@ -1,19 +1,22 @@
-import { access, mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, rm, unlink } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { POST as eqPost } from '@/app/api/v1/equipment/route';
 import { GET as eqGet } from '@/app/api/v1/equipment/[id]/route';
 import { POST as eqCalPost } from '@/app/api/v1/equipment/[id]/calibrations/route';
-import { GET as certListGet } from '@/app/api/v1/certificates/route';
+import { GET as certListGet, POST as certPost } from '@/app/api/v1/certificates/route';
 import { GET as certDownloadGet } from '@/app/api/v1/certificates/[id]/download/route';
 import { DELETE as certDelete } from '@/app/api/v1/certificates/[id]/route';
 import { POST as deptPost } from '@/app/api/v1/departments/route';
 import { POST as locPost } from '@/app/api/v1/locations/route';
 import { POST as catPost } from '@/app/api/v1/categories/route';
 import { getDb } from '@/server/db';
+import { CSRF_COOKIE_NAME } from '@/server/csrf';
 import { downloadCertificate, uploadCertificate } from '@/server/certificates-service';
-import { LocalPrivateStorageAdapter } from '@/server/storage';
+import { createSession, sessionCookieName } from '@/server/session';
+import { LocalPrivateStorageAdapter, resolveStorageRoot } from '@/server/storage';
+import { getEnv } from '@/server/env';
 import {
   buildRequest,
   callRoute,
@@ -24,6 +27,38 @@ import {
 } from '@/test/helpers';
 
 const VALID_PDF = Buffer.from('%PDF-1.7\n%ToolCare Test Certificate PASS\n%%EOF');
+const VALID_JPEG = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0xff, 0xd9,
+]);
+const VALID_PNG = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+]);
+
+function multipartRequest(
+  url: string,
+  file: File,
+  actor?: TestActor,
+  extraFields?: Record<string, string>,
+): Request {
+  const form = new FormData();
+  form.set('file', file);
+  if (extraFields) {
+    for (const [k, v] of Object.entries(extraFields)) form.set(k, v);
+  }
+  const headers = new Headers();
+  if (actor) {
+    headers.set(
+      'cookie',
+      `${sessionCookieName()}=${actor.rawSessionToken}; ${CSRF_COOKIE_NAME}=${actor.csrfToken}`,
+    );
+    headers.set('x-csrf-token', actor.csrfToken);
+  }
+  return new Request(`http://127.0.0.1:3000${url}`, {
+    method: 'POST',
+    headers,
+    body: form,
+  });
+}
 
 describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () => {
   let tempDir: string;
@@ -32,6 +67,7 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
   let technician: TestActor;
   let viewer: TestActor;
   let equipmentId: string;
+  const createdStorageKeys: string[] = [];
 
   beforeAll(async () => {
     tempDir = await mkdtemp(path.join(os.tmpdir(), 'toolcare-cert-test-'));
@@ -105,10 +141,14 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
   });
 
   afterAll(async () => {
+    const storageRoot = resolveStorageRoot(getEnv().STORAGE_PATH);
+    for (const key of createdStorageKeys) {
+      await unlink(path.resolve(storageRoot, key)).catch(() => {});
+    }
     await rm(tempDir, { recursive: true, force: true });
   });
 
-  it('AC-CRT-01..05 & AC-CAL-06: validates magic bytes, stores under random key, never changes equipment status, logical delete keeps file', async () => {
+  it('AC-CRT-01..05 & AC-CAL-06: validates magic bytes, stores under random key, never changes equipment status, handles missing file cleanly', async () => {
     const storage = new LocalPrivateStorageAdapter(tempDir);
 
     // Record a FAIL calibration so equipment is OUT_OF_SERVICE.
@@ -174,21 +214,8 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
     expect(dbRow.storageKey).not.toContain('PASS');
     expect(dbRow.storageKey).toMatch(/^\d{4}\/\d{2}\/[0-9a-f-]{36}\.pdf$/);
 
-    // AC-CAL-06: uploading PASS.pdf did NOT change equipment status from OUT_OF_SERVICE.
-    const eqStatus = (
-      (await (
-        await callRoute(
-          eqGet,
-          buildRequest(`/api/v1/equipment/${equipmentId}`, { actor: viewer }),
-          {
-            id: equipmentId,
-          },
-        )
-      ).json()) as { data: { currentStatus: string } }
-    ).data.currentStatus;
-    expect(eqStatus).toBe('OUT_OF_SERVICE');
-
-    // Download returns original bytes and logs CERTIFICATE_DOWNLOADED.
+    // Missing file on disk returns NOT_FOUND instead of unhandled 500.
+    const fileOnDisk = path.resolve(tempDir, dbRow.storageKey);
     const downloaded = await downloadCertificate(
       { id: viewer.id, ipAddress: '127.0.0.1', requestId: 'req-5' },
       uploaded.certificate.id,
@@ -196,24 +223,7 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
     );
     expect(downloaded.bytes).toEqual(VALID_PDF);
 
-    // Unauthenticated download rejected (AC-CRT-03).
-    expect(
-      (
-        await callRoute(
-          certDownloadGet,
-          buildRequest(`/api/v1/certificates/${uploaded.certificate.id}/download`),
-          { id: uploaded.certificate.id },
-        )
-      ).status,
-    ).toBe(401);
-
-    // List works for viewer.
-    expect(
-      (await callRoute(certListGet, buildRequest('/api/v1/certificates', { actor: viewer })))
-        .status,
-    ).toBe(200);
-
-    // TECHNICIAN cannot withdraw (certificate:delete = QA_MANAGER+).
+    // Logical withdraw sets deletedAt AND retains physical file on disk.
     expect(
       (
         await callRoute(
@@ -226,8 +236,6 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
         )
       ).status,
     ).toBe(403);
-
-    // QA_MANAGER logical withdraw sets deletedAt AND retains physical file on disk.
     expect(
       (
         await callRoute(
@@ -240,8 +248,146 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
         )
       ).status,
     ).toBe(200);
-
-    const fileOnDisk = path.resolve(tempDir, dbRow.storageKey);
     await expect(access(fileOnDisk)).resolves.toBeUndefined();
+
+    // Missing physical file on an active certificate returns AppError('NOT_FOUND').
+    const orphan = await uploadCertificate(
+      { id: technician.id, ipAddress: '127.0.0.1', requestId: 'req-6' },
+      { rawFilename: 'orphan.pdf', bytes: Buffer.from('%PDF-1.7\n%orphan\n%%EOF'), equipmentId },
+      { storage, maxBytes: 1024 * 1024 },
+    );
+    const orphanRow = await getDb().certificate.findUniqueOrThrow({
+      where: { id: orphan.certificate.id },
+    });
+    await unlink(path.resolve(tempDir, orphanRow.storageKey));
+    await expect(
+      downloadCertificate(
+        { id: viewer.id, ipAddress: '127.0.0.1', requestId: 'req-7' },
+        orphan.certificate.id,
+        { storage },
+      ),
+    ).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
+
+  it('HTTP multipart E2E: uploads valid PDF, JPEG, and PNG; verifies random key outside public root, headers, RBAC, and AC-CAL-06', async () => {
+    const db = getDb();
+    const storageRoot = resolveStorageRoot(getEnv().STORAGE_PATH);
+    const publicWebRoot = path.resolve(import.meta.dirname, '../../public');
+    expect(storageRoot.startsWith(publicWebRoot)).toBe(false);
+
+    const calCountBefore = await db.calibrationRecord.count({ where: { equipmentId } });
+
+    const cases = [
+      {
+        name: 'PASS-cert.pdf',
+        mime: 'application/pdf',
+        ext: 'pdf',
+        bytes: VALID_PDF,
+      },
+      {
+        name: 'PASS-photo.jpg',
+        mime: 'image/jpeg',
+        ext: 'jpg',
+        bytes: VALID_JPEG,
+      },
+      {
+        name: 'PASS-scan.png',
+        mime: 'image/png',
+        ext: 'png',
+        bytes: VALID_PNG,
+      },
+    ] as const;
+
+    // VIEWER cannot upload (403).
+    const viewerUpload = await callRoute(
+      certPost,
+      multipartRequest(
+        '/api/v1/certificates',
+        new File([VALID_PDF], 'denied.pdf', { type: 'application/pdf' }),
+        viewer,
+        { equipmentId },
+      ),
+    );
+    expect(viewerUpload.status).toBe(403);
+
+    // Restricted MFA_PENDING session cannot download (403).
+    const pendingSession = await createSession(db, {
+      userId: viewer.id,
+      state: 'MFA_PENDING',
+      ipAddress: '127.0.0.1',
+      userAgent: 'vitest',
+    });
+
+    for (const tc of cases) {
+      const uploadRes = await callRoute(
+        certPost,
+        multipartRequest(
+          '/api/v1/certificates',
+          new File([tc.bytes], tc.name, { type: tc.mime }),
+          technician,
+          { equipmentId },
+        ),
+      );
+      expect(uploadRes.status, `upload ${tc.name}`).toBe(201);
+      const created = ((await uploadRes.json()) as { data: { id: string; mimeType: string } }).data;
+      expect(created.mimeType).toBe(tc.mime);
+
+      const dbCert = await db.certificate.findUniqueOrThrow({ where: { id: created.id } });
+      createdStorageKeys.push(dbCert.storageKey);
+      expect(dbCert.storageKey).toMatch(new RegExp(`^\\d{4}\\/\\d{2}\\/[0-9a-f-]{36}\\.${tc.ext}$`));
+      expect(dbCert.storageKey).not.toContain('PASS');
+
+      const absPath = path.resolve(storageRoot, dbCert.storageKey);
+      expect(absPath.startsWith(publicWebRoot)).toBe(false);
+      await expect(access(absPath)).resolves.toBeUndefined();
+
+      // Authorized download succeeds with strict attachment headers + bytes match.
+      const dlRes = await callRoute(
+        certDownloadGet,
+        buildRequest(`/api/v1/certificates/${created.id}/download`, { actor: viewer }),
+        { id: created.id },
+      );
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers.get('content-type')).toBe(tc.mime);
+      expect(dlRes.headers.get('content-disposition')).toContain(`attachment; filename="${tc.name}"`);
+      expect(dlRes.headers.get('x-content-type-options')).toBe('nosniff');
+      expect(dlRes.headers.get('cache-control')).toBe('private, no-store');
+      expect(Buffer.from(await dlRes.arrayBuffer())).toEqual(tc.bytes);
+
+      // Unauthenticated download -> 401.
+      const unauthRes = await callRoute(
+        certDownloadGet,
+        buildRequest(`/api/v1/certificates/${created.id}/download`),
+        { id: created.id },
+      );
+      expect(unauthRes.status).toBe(401);
+
+      // Restricted MFA_PENDING session -> 403.
+      const mfaReq = new Request(
+        `http://127.0.0.1:3000/api/v1/certificates/${created.id}/download`,
+        {
+          headers: { cookie: `${sessionCookieName()}=${pendingSession.rawToken}` },
+        },
+      );
+      expect((await callRoute(certDownloadGet, mfaReq, { id: created.id })).status).toBe(403);
+    }
+
+    // AC-CAL-06: uploading PDF, JPEG, and PNG NEVER changes equipment status or calibration rows.
+    const eqRes = await callRoute(
+      eqGet,
+      buildRequest(`/api/v1/equipment/${equipmentId}`, { actor: viewer }),
+      { id: equipmentId },
+    );
+    expect(((await eqRes.json()) as { data: { currentStatus: string } }).data.currentStatus).toBe(
+      'OUT_OF_SERVICE',
+    );
+    expect(await db.calibrationRecord.count({ where: { equipmentId } })).toBe(calCountBefore);
+
+    // List endpoint includes uploaded items.
+    const listRes = await callRoute(
+      certListGet,
+      buildRequest(`/api/v1/certificates?equipmentId=${equipmentId}`, { actor: viewer }),
+    );
+    expect(listRes.status).toBe(200);
   });
 });

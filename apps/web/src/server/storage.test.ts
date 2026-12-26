@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { LocalPrivateStorageAdapter, isValidStorageKey } from './storage';
+import { LocalPrivateStorageAdapter, isValidStorageKey, resolveStorageRoot } from './storage';
 
 describe('LocalPrivateStorageAdapter (AC-CRT-04)', () => {
   let tempDir: string | undefined;
@@ -34,5 +34,17 @@ describe('LocalPrivateStorageAdapter (AC-CRT-04)', () => {
     expect(isValidStorageKey('../secret.pdf')).toBe(false);
     expect(isValidStorageKey('2026/12/../../secret.pdf')).toBe(false);
     await expect(adapter.get('../secret.pdf')).rejects.toThrow();
+  });
+
+  it('resolves relative STORAGE_PATH from workspace root and rejects paths inside apps/web/public', () => {
+    const repoRoot = path.resolve(import.meta.dirname, '../../../..');
+    const fromRoot = resolveStorageRoot('./.local/certs', repoRoot);
+    const fromWeb = resolveStorageRoot('./.local/certs', path.join(repoRoot, 'apps', 'web'));
+    expect(fromWeb).toBe(fromRoot);
+    expect(fromRoot).toBe(path.join(repoRoot, '.local', 'certs'));
+
+    expect(() => resolveStorageRoot('./apps/web/public/uploads', repoRoot)).toThrow(
+      /outside the public web root/i,
+    );
   });
 });
