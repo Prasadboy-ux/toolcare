@@ -14,5 +14,10 @@ export default defineConfig({
     hookTimeout: 30_000,
     globalSetup: ['../../packages/db/test/global-setup.ts'],
     setupFiles: ['src/test/integration-setup.ts'],
+    coverage: {
+      provider: 'v8',
+      include: ['src/server/**/*.ts', 'src/lib/**/*.ts', 'src/i18n/**/*.ts'],
+      exclude: ['src/**/*.test.ts', 'src/server/db.ts'],
+    },
   },
 });

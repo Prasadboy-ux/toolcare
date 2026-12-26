@@ -13,7 +13,12 @@ export default async function InvestigationsPage() {
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Investigations" />
-      <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      <div
+        role="region"
+        aria-label="Investigations table"
+        tabIndex={0}
+        className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+      >
         <table className="w-full text-left text-sm">
           <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
             <tr>

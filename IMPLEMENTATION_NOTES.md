@@ -2,7 +2,7 @@
 
 This file records every conflict, gap, owner decision and environment deviation encountered while implementing the specification in `assets/docs/`. Nothing here was silently resolved.
 
-Last updated: Phase P2–P10 kickoff (all owner decisions C-01..C-13 recorded).
+Last updated: Phase P10 complete (local verification finished; owner staging/sign-off actions listed in Section 7).
 
 ## 1. Where the specification lives
 
@@ -69,3 +69,32 @@ Status values: **RESOLVED** (owner decision recorded), **PROPOSED** (conservativ
 - **CSV formula injection protection:** All CSV export cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` are prefixed with `'` before RFC 4180 quoting.
 - **Audit summary redaction:** `writeAuditLog()` strips/redacts any sensitive key before writing to `audit_logs`, in addition to pino logger redaction.
 - **PowerShell script caveat:** `scripts/local-db.ps1` uses direct `postgres.exe` spawning + `pg_isready` polling for reliable Windows execution. Pass commands with `--` flags via quoted arguments or `package.json` scripts.
+
+## 7. Phase P10 verification evidence and remaining owner actions
+
+### Automated verification results (local machine)
+
+- **Domain unit tests (`@toolcare/domain`):** 300/300 passed; 100% statements, branches, functions, and lines.
+- **Web unit tests (`@toolcare/web`):** 12/12 files, 83/83 passed (includes `crypto`, `csrf`, `rate-limit`, `mailer`, `env`, `csp`, `http`, `logger`, `file-validation`, `storage`, `i18n`, `nav-active`).
+- **Integration tests (`@toolcare/db` + `@toolcare/web`):** `@toolcare/db` 23/23 passed; `@toolcare/web` 10/10 files, 27/27 passed with `src/server/**` line coverage at **81.11%**.
+- **Performance benchmark (5,000 equipment rows, `p10-perf.integration.test.ts`):** `GET /api/v1/equipment?page=N&pageSize=25` P95 = **21.86 ms**; `GET /api/v1/dashboard/summary` P95 = **120.55 ms** (target < 300 ms).
+- **Backup & restore drill (`scripts/backup-restore.ps1`, run `20261226T081502Z`):** `pg_dump --format=custom` of `toolcare_dev`, SHA-256 manifest verified (1 file, 0 certificates), restored to temporary `toolcare_restore_verify`, all 11 table counts matched (`users: 6`, `departments: 2`, `locations: 2`, `equipment_categories: 2`, `audit_logs: 57`, others `0`) plus `audit_logs_id_seq: 57`; temp DB dropped.
+- **Dependency audit:** `pnpm audit --audit-level=high` reported `No known vulnerabilities found`.
+- **Static & secret scans:** Zero `$queryRawUnsafe`, `$executeRawUnsafe`, or `dangerouslySetInnerHTML` in application/domain/db code; zero compliance or accreditation claims in product UI copy or changelog; git history scan across 19 commits / 286 unique files found 0 secret files and 0 secret-pattern hits.
+- **End-to-end & accessibility (Playwright + axe-core):** 121 passed, 2 skipped (desktop-only mutating workflow skipped on 375/768 px), 0 failed across `mobile-375`, `tablet-768`, and `desktop-1280`. Zero critical or serious WCAG 2.1 AA violations on `/login` and 7 authenticated routes.
+- **Better Design Step 4 review:**
+  - `check-comprehension`: `/login` passed (0 findings); `/dashboard` passed (0 findings); `/equipment` passed on re-check (1 initial serious mom-test flag on `DEMO`/`QA` abbreviations resolved by spelling out `Quality Assurance` and marking domain abbreviations as known terms).
+  - `inspect-spacing`: `login-390` returned `status: completed` (Pass: 0 critical, 0 serious, 3 moderate optional polish notes: 6 px label-to-input gap, card subtle shadow, and compacted `div@2` inset artifact).
+  - Local DOM geometry audit across `login-{390,1440,1728}`, `dashboard-{390,1440,1728}`, and `equipment-{390,1440}` confirmed 0 horizontal overflows and caught one 42×44 px mobile account menu button, fixed with `min-w-11 justify-center sm:min-w-0`.
+  - Full-page screenshots inspected for login, dashboard, and equipment register across mobile/desktop viewports.
+
+### Owner actions required before production release
+
+- Run CI on the remote repository against PostgreSQL 16 (GitHub Actions workflow is configured in `.github/workflows/`).
+- Exercise `docker-compose.yml` (PostgreSQL 16 + Mailpit) on a host with Docker installed.
+- Configure TLS termination / staging environment and verify HSTS, `__Host-` Secure cookies, and security headers on staging.
+- Test migrations against a copy of staging data.
+- Complete or formally accept risk for the third-party penetration test (`D-08`).
+- Configure production monitoring/alerts and rehearse the rollback procedure.
+- Complete user training, execute and sign `UAT_PLAN.md`, and record `Owner` and `QA_MANAGER` sign-off with date.
+- Replace PNG brand assets with an SVG if desired by the owner.

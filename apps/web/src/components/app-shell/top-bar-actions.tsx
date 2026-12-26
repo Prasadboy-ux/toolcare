@@ -84,10 +84,11 @@ export function TopBarActions({ fullName, role }: TopBarActionsProps) {
       <div ref={menuRef} className="relative">
         <button
           type="button"
+          aria-label={`Account menu for ${fullName}`}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
           onClick={() => setMenuOpen((prev) => !prev)}
-          className="border-border text-navy hover:bg-bg flex min-h-11 items-center gap-2 rounded-lg border bg-white px-3 text-sm font-medium transition-colors duration-150 ease-out md:min-h-10"
+          className="border-border text-navy hover:bg-bg flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border bg-white px-3 text-sm font-medium transition-colors duration-150 ease-out sm:min-w-0 md:min-h-10"
         >
           <User size={16} aria-hidden="true" className="shrink-0" />
           <span className="hidden max-w-36 truncate sm:inline">{fullName}</span>

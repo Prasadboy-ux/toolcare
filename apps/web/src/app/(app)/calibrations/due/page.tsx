@@ -26,7 +26,12 @@ export default async function CalibrationsDuePage() {
         }
       />
 
-      <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      <div
+        role="region"
+        aria-label="Calibration schedule table"
+        tabIndex={0}
+        className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+      >
         <table className="w-full text-left text-sm">
           <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
             <tr>

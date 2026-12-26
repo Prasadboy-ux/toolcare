@@ -225,7 +225,12 @@ export function EquipmentListClient({
       ) : null}
 
       {/* Desktop / tablet table */}
-      <div className="border-border shadow-card hidden overflow-x-auto rounded-(--radius-card) border bg-white md:block">
+      <div
+        role="region"
+        aria-label="Equipment table"
+        tabIndex={0}
+        className="border-border shadow-card hidden overflow-x-auto rounded-(--radius-card) border bg-white md:block"
+      >
         <table className="w-full text-left text-sm">
           <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
             <tr>

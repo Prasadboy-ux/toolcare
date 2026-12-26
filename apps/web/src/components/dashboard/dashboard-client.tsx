@@ -123,15 +123,24 @@ export function DashboardClient({
   const totalForDonut = summary.statusDistribution.reduce((acc, s) => acc + s.count, 0);
   const radius = 52;
   const circumference = 2 * Math.PI * radius;
-  let offsetAcc = 0;
-  const segments = summary.statusDistribution
+  const { segments } = summary.statusDistribution
     .filter((s) => s.count > 0 && totalForDonut > 0)
-    .map((s) => {
-      const length = (s.count / totalForDonut) * circumference;
-      const seg = { ...s, length, offset: -offsetAcc };
-      offsetAcc += length;
-      return seg;
-    });
+    .reduce<{
+      offsetAcc: number;
+      segments: ((typeof summary.statusDistribution)[number] & {
+        length: number;
+        offset: number;
+      })[];
+    }>(
+      (acc, s) => {
+        const length = (s.count / totalForDonut) * circumference;
+        return {
+          offsetAcc: acc.offsetAcc + length,
+          segments: [...acc.segments, { ...s, length, offset: -acc.offsetAcc }],
+        };
+      },
+      { offsetAcc: 0, segments: [] },
+    );
 
   const maxTrendTotal = Math.max(1, ...trends.map((t) => t.pass + t.fail + t.conditional));
   const hasTrends = trends.some((t) => t.pass + t.fail + t.conditional > 0);
@@ -177,6 +186,7 @@ export function DashboardClient({
 
       {isEmpty ? (
         <EmptyState
+          icon={Gauge}
           title="No equipment registered yet"
           description="Add your first measuring instrument to track calibration schedules, certificates, maintenance and live status figures."
         />

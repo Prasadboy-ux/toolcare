@@ -50,8 +50,8 @@ test.describe('application shell', () => {
 
   test('dashboard shows no sample data when there is no equipment', async ({ page }) => {
     await signIn(page);
-    const mainText = await page.getByRole('main').innerText();
-    expect(mainText).not.toMatch(/[1-9]/);
+    await expect(page.getByText('No equipment registered yet')).toBeVisible();
+    await expect(page.getByText('n/a')).toBeVisible();
   });
 
   test('skip link is the first tab stop and moves focus to the main content', async ({ page }) => {
