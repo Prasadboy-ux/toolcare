@@ -1,22 +1,58 @@
-# ToolCare
+<p align="center">
+  <img src="apps/web/src/assets/brand/toolcare-logo.png" alt="ToolCare — Know your equipment. Control your calibration." width="420" />
+</p>
 
-Know your equipment. Control your calibration.
+<h1 align="center">ToolCare</h1>
 
-ToolCare is a web application for manufacturing companies to manage measuring instruments, calibration records, certificates, maintenance and equipment status. It is a record-keeping tool: it does not make a company compliant with, or accredited to, any standard.
+<p align="center">
+  <strong>Know your equipment. Control your calibration.</strong>
+</p>
 
-**Status:** Phases P1–P10 implemented and verified locally (pending remote CI, staging environment verification, penetration test, UAT, and owner/QA Manager sign-off). See [CHANGELOG.md](CHANGELOG.md), [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md), and [RELEASE_CHECKLIST.md](assets/docs/RELEASE_CHECKLIST.md).
+ToolCare is a secure enterprise web application for manufacturing companies to manage measuring instruments, calibration records, certificates, maintenance, and equipment status. It is a record-keeping tool: it does not make a company compliant with, or accredited to, any standard.
+
+**Status:** Phases P1–P10 implemented and verified locally, plus Part A & B debugging and UI/UX polish (pending remote CI, staging environment verification, penetration test, UAT, and owner/QA Manager sign-off). See [CHANGELOG.md](CHANGELOG.md), [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md), and [RELEASE_CHECKLIST.md](assets/docs/RELEASE_CHECKLIST.md).
+
+## Why I built ToolCare
+
+In manufacturing environments, measuring instruments (calipers, micrometers, gauges, test benches) are often tracked across scattered spreadsheets, shared folders, and paper binders. That makes it easy for overdue tools to stay in service, for calibration certificates to get detached from the instruments they belong to, or for restricted/failed equipment to slip back onto the shop floor without an explicit quality review.
+
+I built ToolCare to replace those ad-hoc workflows with a single, structured, traceable system where:
+
+- Every instrument has one deterministic, derived status computed from real database records — never hidden behind stale manual flags.
+- Calibration history is append-only so past results are never silently overwritten or deleted.
+- Out-of-tolerance (`FAIL`) and conditional (`CONDITIONAL_RESTRICTED_USE`) results automatically open an Investigation requiring explicit `QA_MANAGER` or `ADMIN` release before returning to normal use.
+- Certificates, maintenance logs, reminders, and every sensitive action are tied together with strict server-side access control and immutable audit logs.
+
+## Key capabilities
+
+- **Deterministic equipment status:** A single pure domain function computes `AVAILABLE`, `CALIBRATION_DUE`, `OVERDUE`, `UNDER_MAINTENANCE`, and `OUT_OF_SERVICE`, while preserving a visible restriction flag on `CONDITIONAL_RESTRICTED_USE` instruments (never displayed as plain `AVAILABLE`).
+- **Append-only calibration management:** Record `PASS`, `FAIL`, and `CONDITIONAL_RESTRICTED_USE` calibrations with supersession for corrections, enforced in both application code and PostgreSQL role permissions. `FAIL` and `CONDITIONAL_RESTRICTED_USE` automatically open a QA Investigation workflow.
+- **Maintenance tracking:** Preventive and corrective maintenance records; open corrective work automatically moves equipment to `UNDER_MAINTENANCE`, and completed records are locked.
+- **Protected certificate storage:** Validates uploads by magic bytes and size (PDF, JPEG, PNG), stores files under random UUIDv7 keys outside the web root, and serves downloads strictly through an authorized endpoint with `attachment`, `nosniff`, and `private, no-store` headers. Uploading a certificate never changes equipment status or calibration results (`AC-CAL-06`).
+- **Live dashboard & exports:** Every KPI, chart, trend (`6M`/`12M`/`24M`), upcoming schedule, recent activity list, and department summary is computed directly from PostgreSQL (empty registers show zero values and empty states). Includes RFC 4180 CSV exports with formula-injection neutralization and automated due-date reminder notifications.
+- **Security architecture:** Invite-only accounts (no public registration routes or APIs), a 6-role RBAC matrix enforced server-side on every endpoint, Argon2id password hashing, first-party database-backed sessions (`HttpOnly`, `Secure` in production, `SameSite=Strict`, SHA-256 hashed tokens, 30 min idle / 12 h absolute timeouts, rotation, logout-all), mandatory TOTP MFA with recovery codes for `ADMIN` and `SUPER_ADMIN`, step-up re-authentication for sensitive actions, a database-enforced last-`SUPER_ADMIN` guard, and trigger-protected immutable audit logs.
+
+## Tech stack
+
+- **Framework:** Next.js (App Router) with TypeScript in strict mode
+- **Styling:** Tailwind CSS 4 with ToolCare brand tokens (`#172033` Navy, `#4169F5` Royal Blue, `#00BFEA` Cyan, `#FFFFFF`, `#F5F7FA`, `#E8ECF2`) and Inter typography
+- **Database & ORM:** PostgreSQL 16/17 with Prisma 7 and migrations
+- **Validation & Security:** Zod (client and server), Argon2id password hashing, Auth.js credentials verification with first-party DB-backed sessions
+- **Logging:** `pino` structured logging with secret/token redaction
+- **Testing:** Vitest (unit & integration), Playwright + axe-core (E2E at 375, 768, and 1280 px + WCAG 2.1 AA checks)
 
 ## Repository layout
 
-| Path              | Purpose                                                           |
-| ----------------- | ----------------------------------------------------------------- |
-| `apps/web`        | Next.js (App Router) application: UI, API routes, server modules  |
-| `packages/db`     | Prisma schema, migrations, database client, dev seed              |
-| `packages/domain` | Pure business logic (dates, RBAC, password, lockout, status, CSV) |
-| `assets/docs`     | Specification (PRD, TRD, database, API, security, test plan, …)   |
-| `assets/logo`     | Original brand artwork                                            |
-| `infra/db`        | SQL for local database roles                                      |
-| `scripts`         | Local DB, SMTP capture, and backup/restore drill helpers          |
+| Path                        | Purpose                                                           |
+| --------------------------- | ----------------------------------------------------------------- |
+| `apps/web`                  | Next.js (App Router) application: UI, API routes, server modules  |
+| `apps/web/src/assets/brand` | Cropped brand logo and mark used inside the app and README        |
+| `packages/db`               | Prisma schema, migrations, database client, dev seed              |
+| `packages/domain`           | Pure business logic (dates, RBAC, password, lockout, status, CSV) |
+| `assets/docs`               | Specification (PRD, TRD, database, API, security, test plan, …)   |
+| `assets/logo`               | Original high-resolution brand artwork                            |
+| `infra/db`                  | SQL for local database roles                                      |
+| `scripts`                   | Local DB, SMTP capture, and backup/restore drill helpers          |
 
 ## Requirements
 
@@ -29,16 +65,16 @@ A private PostgreSQL cluster is created inside the repository (`.local/`, git-ig
 
 ```powershell
 pnpm install
-pnpm db:local init        # one time: cluster, roles, databases, generated .env
+pnpm db:local init                          # one time: cluster, roles, databases, generated .env
 pnpm db:local start
-pnpm db:generate          # generate the Prisma client
-pnpm db:migrate:deploy    # apply migrations to the local development database
-pnpm db:seed              # seed fictional demo accounts and master data (no equipment)
-pnpm brand:prepare        # only if src/assets/brand is missing
-pnpm dev                  # http://localhost:3000
+pnpm db:generate                            # generate the Prisma client
+pnpm db:migrate:deploy                      # apply migrations to the local development database
+node packages/db/scripts/run-seed.mjs       # seed fictional demo accounts and master data (no equipment)
+pnpm brand:prepare                          # only if apps/web/src/assets/brand is missing
+pnpm dev                                    # http://localhost:3000
 ```
 
-`pnpm db:local stop` stops the cluster. `pnpm db:local with <command>` starts it, runs the command and stops it again. Set `PG_BIN` if PostgreSQL is not in `C:\Program Files\PostgreSQL\17\bin`.
+`pnpm db:local stop` stops the cluster. `pnpm db:local with <command>` starts it, runs the command, and stops it again. Set `PG_BIN` if PostgreSQL is not in `C:\Program Files\PostgreSQL\17\bin`.
 
 ### Local mail capture (no Docker)
 
