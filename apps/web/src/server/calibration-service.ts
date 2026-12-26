@@ -199,14 +199,21 @@ export async function recomputeEquipmentStatus(
   const lastCalibrationDate = latestCal?.performedOn ?? null;
   const nextDueDate = latestCal?.nextDueDate ?? null;
 
+  const openCorrectiveCount = await tx.maintenanceRecord.count({
+    where: {
+      equipmentId,
+      maintenanceType: 'CORRECTIVE',
+      completionStatus: 'OPEN',
+    },
+  });
+
   const derived = deriveEquipmentStatus({
     calibrationRequired: equipment.calibrationRequired,
     nextDueDate: dateOnlyToIso(nextDueDate),
     todayLocal,
     calibrationDueWindowDays: dueWindowDays,
     hasOpenFailInvestigation: Boolean(openFailInvestigation),
-    hasOpenCorrectiveMaintenance:
-      options.hasOpenCorrectiveMaintenance ?? equipment.currentStatus === 'UNDER_MAINTENANCE',
+    hasOpenCorrectiveMaintenance: options.hasOpenCorrectiveMaintenance ?? openCorrectiveCount > 0,
     latestCalibrationResult: (latestCal?.result as CalibrationResult | undefined) ?? null,
     latestCalibrationRestrictionText: latestCal?.restrictionDescription ?? null,
     latestCalibrationHasDecision:

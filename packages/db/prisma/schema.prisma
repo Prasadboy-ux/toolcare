@@ -56,6 +56,17 @@ enum InvestigationDecision {
   DISPOSE
 }
 
+enum MaintenanceType {
+  PREVENTIVE
+  CORRECTIVE
+}
+
+enum MaintenanceStatus {
+  OPEN
+  COMPLETED
+  CANCELLED
+}
+
 model Role {
   id          String           @id @db.Uuid
   name        String           @unique @db.VarChar(40)
@@ -165,6 +176,8 @@ model User {
   recordedCalibrations  CalibrationRecord[]      @relation("CalibrationRecorder")
   openedInvestigations  Investigation[]          @relation("InvestigationOpener")
   decidedInvestigations Investigation[]          @relation("InvestigationDecider")
+  createdMaintenance    MaintenanceRecord[]      @relation("MaintenanceCreator")
+  completedMaintenance  MaintenanceRecord[]      @relation("MaintenanceCompleter")
 
   @@index([status, roleId])
   @@index([departmentId])
@@ -324,6 +337,7 @@ model Equipment {
   certificates       Certificate[]
   calibrationRecords CalibrationRecord[]
   investigations     Investigation[]
+  maintenanceRecords MaintenanceRecord[]
 
   @@index([currentStatus, departmentId])
   @@index([deletedAt])
@@ -364,6 +378,7 @@ model Certificate {
   equipment          Equipment?          @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
   uploadedBy         User                @relation("CertificateUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
   calibrationRecords CalibrationRecord[]
+  maintenanceRecords MaintenanceRecord[]
 
   @@index([equipmentId])
   @@index([sha256])
@@ -426,4 +441,32 @@ model Investigation {
   @@index([equipmentId, status])
   @@index([status, openedAt])
   @@map("investigations")
+}
+
+/// Maintenance records (AC-MNT-01..03). COMPLETED rows are locked against UPDATE by a DB trigger;
+/// DELETE and TRUNCATE are always blocked.
+model MaintenanceRecord {
+  id               String            @id @db.Uuid
+  equipmentId      String            @map("equipment_id") @db.Uuid
+  maintenanceType  MaintenanceType   @map("maintenance_type")
+  completionStatus MaintenanceStatus @default(OPEN) @map("completion_status")
+  title            String            @db.VarChar(200)
+  description      String
+  performedByName  String            @map("performed_by_name") @db.VarChar(150)
+  startedOn        DateTime          @map("started_on") @db.Date
+  completedOn      DateTime?         @map("completed_on") @db.Date
+  findings         String?
+  certificateId    String?           @map("certificate_id") @db.Uuid
+  createdByUserId  String            @map("created_by_user_id") @db.Uuid
+  completedByUserId String?          @map("completed_by_user_id") @db.Uuid
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  equipment   Equipment    @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  certificate Certificate? @relation(fields: [certificateId], references: [id], onDelete: Restrict)
+  createdBy   User         @relation("MaintenanceCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  completedBy User?        @relation("MaintenanceCompleter", fields: [completedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([equipmentId, completionStatus])
+  @@map("maintenance_records")
 }

@@ -462,12 +462,14 @@ export async function softDeleteEquipment(
   const current = await db.equipment.findFirst({ where: { id, deletedAt: null } });
   if (!current) throw new AppError('NOT_FOUND');
 
-  // Guard: equipment with open investigations or active corrective/out-of-service states cannot be deleted.
-  const openInvestigations = await db.investigation.count({
-    where: { equipmentId: id, status: 'OPEN' },
-  });
+  // Guard: equipment with open investigations or open maintenance cannot be deleted.
+  const [openInvestigations, openMaintenance] = await Promise.all([
+    db.investigation.count({ where: { equipmentId: id, status: 'OPEN' } }),
+    db.maintenanceRecord.count({ where: { equipmentId: id, completionStatus: 'OPEN' } }),
+  ]);
   if (
     openInvestigations > 0 ||
+    openMaintenance > 0 ||
     current.currentStatus === 'OUT_OF_SERVICE' ||
     current.currentStatus === 'UNDER_MAINTENANCE'
   ) {
