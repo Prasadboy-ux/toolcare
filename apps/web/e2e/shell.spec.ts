@@ -99,7 +99,7 @@ test.describe('application shell', () => {
       await expect(openMenu).toBeHidden();
       const link = sidebar.getByRole('link', { name: 'Dashboard' });
       await expect(link).toBeVisible();
-      const labelBox = await link.locator('span').boundingBox();
+      const labelBox = await link.locator('span:not([aria-hidden="true"])').boundingBox();
       expect(labelBox?.width ?? 0).toBeLessThanOrEqual(1);
       const sidebarWidth = (await sidebar.boundingBox())?.width ?? 0;
       expect(sidebarWidth).toBeLessThan(100);

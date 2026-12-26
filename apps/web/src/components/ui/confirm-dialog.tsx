@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { buttonClasses } from './button';
 
 interface ConfirmDialogProps {
@@ -28,13 +28,20 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [lastClickMs, setLastClickMs] = useState(0);
+  const lastClickMsRef = useRef(0);
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
-    if (open && !dialog.open) dialog.showModal();
-    if (!open && dialog.open) dialog.close();
+    if (open && !dialog.open) {
+      // Reset double-click debounce whenever the dialog opens for a new action.
+      lastClickMsRef.current = 0;
+      dialog.showModal();
+    }
+    if (!open && dialog.open) {
+      lastClickMsRef.current = 0;
+      dialog.close();
+    }
   }, [open]);
 
   return (
@@ -65,8 +72,8 @@ export function ConfirmDialog({
           disabled={busy}
           onClick={() => {
             const now = Date.now();
-            if (now - lastClickMs < 500) return;
-            setLastClickMs(now);
+            if (now - lastClickMsRef.current < 500) return;
+            lastClickMsRef.current = now;
             void onConfirm();
           }}
           className={buttonClasses(destructive ? 'destructive' : 'primary')}

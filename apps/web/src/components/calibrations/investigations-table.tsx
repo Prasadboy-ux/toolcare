@@ -4,11 +4,7 @@ import { AlertOctagon, AlertTriangle, CheckCircle2, Clock, ShieldAlert } from 'l
 import Link from 'next/link';
 import { useMemo } from 'react';
 import { formatDate } from '@toolcare/domain';
-import {
-  SortableTh,
-  compareNullableValues,
-  useTableSort,
-} from '@/components/ui/sortable-table';
+import { SortableTh, compareNullableValues, useTableSort } from '@/components/ui/sortable-table';
 
 export interface InvestigationRow {
   readonly id: string;
@@ -109,7 +105,8 @@ export function InvestigationsTable({
                   <ShieldAlert size={24} className="text-muted" aria-hidden="true" />
                   <p className="text-navy text-sm font-medium">No investigations recorded</p>
                   <p className="text-muted text-sm">
-                    Fail and conditional calibration results automatically open an investigation here.
+                    Fail and conditional calibration results automatically open an investigation
+                    here.
                   </p>
                 </div>
               </td>

@@ -47,6 +47,7 @@ interface SortableThProps<K extends string> {
   onSort: (key: K, label: string) => void;
   align?: 'left' | 'right';
   className?: string;
+  compact?: boolean;
 }
 
 /**
@@ -61,6 +62,7 @@ export function SortableTh<K extends string>({
   onSort,
   align = 'left',
   className,
+  compact = false,
 }: SortableThProps<K>) {
   const isActive = activeKey === sortKey;
   return (
@@ -68,7 +70,8 @@ export function SortableTh<K extends string>({
       scope="col"
       aria-sort={isActive ? (direction === 'asc' ? 'ascending' : 'descending') : undefined}
       className={clsx(
-        'border-border bg-bg text-muted sticky top-0 z-10 border-b px-4 py-3 text-xs font-semibold whitespace-nowrap',
+        'border-border bg-bg text-muted sticky top-0 z-10 border-b text-xs font-semibold whitespace-nowrap',
+        compact ? 'px-2 py-2' : 'px-4 py-2',
         align === 'right' ? 'text-right' : 'text-left',
         className,
       )}
@@ -77,7 +80,7 @@ export function SortableTh<K extends string>({
         type="button"
         onClick={() => onSort(sortKey, label)}
         className={clsx(
-          'hover:text-navy inline-flex cursor-pointer items-center gap-1 rounded px-1 py-0.5 transition-colors duration-150 ease-out',
+          'hover:text-navy inline-flex min-h-7 cursor-pointer items-center gap-1 rounded px-1 py-1 transition-colors duration-150 ease-out',
           isActive && 'text-navy',
           align === 'right' && 'flex-row-reverse',
         )}

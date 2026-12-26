@@ -69,7 +69,7 @@ export function TopBarActions({ fullName, role }: TopBarActionsProps) {
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           placeholder="Search equipment…"
-          className="border-border bg-bg text-navy placeholder:text-muted/80 focus:border-royal min-h-9 w-56 rounded-lg border ps-9 pe-3 text-sm xl:w-64"
+          className="border-border bg-bg text-navy placeholder:text-muted/80 focus:border-royal min-h-10 w-56 rounded-lg border ps-10 pe-3 text-sm xl:w-64"
         />
       </form>
 

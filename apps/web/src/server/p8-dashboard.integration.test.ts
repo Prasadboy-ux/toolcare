@@ -50,7 +50,10 @@ describe('P8 dashboard KPIs and exports (AC-DSH-01..03)', () => {
           buildRequest('/api/v1/departments', {
             method: 'POST',
             actor: qaManager,
-            body: { code: `${prefix}D-${uniqueSuffix('d').slice(-5).toUpperCase()}`, name: `${prefix} Dept` },
+            body: {
+              code: `${prefix}D-${uniqueSuffix('d').slice(-5).toUpperCase()}`,
+              name: `${prefix} Dept`,
+            },
           }),
         )
       ).json()) as { data: { id: string } }
@@ -62,7 +65,10 @@ describe('P8 dashboard KPIs and exports (AC-DSH-01..03)', () => {
           buildRequest('/api/v1/locations', {
             method: 'POST',
             actor: qaManager,
-            body: { code: `${prefix}L-${uniqueSuffix('l').slice(-5).toUpperCase()}`, name: `${prefix} Loc` },
+            body: {
+              code: `${prefix}L-${uniqueSuffix('l').slice(-5).toUpperCase()}`,
+              name: `${prefix} Loc`,
+            },
           }),
         )
       ).json()) as { data: { id: string } }
@@ -74,7 +80,10 @@ describe('P8 dashboard KPIs and exports (AC-DSH-01..03)', () => {
           buildRequest('/api/v1/categories', {
             method: 'POST',
             actor: qaManager,
-            body: { code: `${prefix}C-${uniqueSuffix('c').slice(-5).toUpperCase()}`, name: `${prefix} Cat` },
+            body: {
+              code: `${prefix}C-${uniqueSuffix('c').slice(-5).toUpperCase()}`,
+              name: `${prefix} Cat`,
+            },
           }),
         )
       ).json()) as { data: { id: string } }
@@ -131,7 +140,9 @@ describe('P8 dashboard KPIs and exports (AC-DSH-01..03)', () => {
 
     const emptyTrends = await getCalibrationTrends(12);
     expect(emptyTrends).toHaveLength(12);
-    expect(emptyTrends.every((t) => t.pass === 0 && t.fail === 0 && t.conditional === 0)).toBe(true);
+    expect(emptyTrends.every((t) => t.pass === 0 && t.fail === 0 && t.conditional === 0)).toBe(
+      true,
+    );
   });
 
   it('AC-DSH-01: verifies every KPI, distribution sum, read-time stale overdue, restricted+due-soon, soft-deleted trend exclusion, and drill-downs', async () => {

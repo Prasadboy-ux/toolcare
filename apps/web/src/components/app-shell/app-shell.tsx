@@ -35,25 +35,27 @@ export function AppShell({ companyName, user, children }: AppShellProps) {
       </a>
 
       <aside className="bg-navy fixed inset-y-0 start-0 z-30 hidden w-[4.5rem] flex-col overflow-y-auto [scrollbar-width:none] md:flex xl:w-64 [&::-webkit-scrollbar]:hidden">
-        <Link
-          href="/dashboard"
-          className="mx-3 mt-4 flex items-center justify-center rounded-xl bg-white p-2 xl:p-3"
-        >
-          <Image
-            src={logo}
-            alt={t('app.name')}
-            priority
-            sizes="224px"
-            className="hidden h-auto w-full xl:block"
-          />
-          <Image
-            src={mark}
-            alt={t('app.name')}
-            priority
-            sizes="48px"
-            className="h-10 w-auto xl:hidden"
-          />
-        </Link>
+        <div className="flex h-14 shrink-0 items-center border-b border-white/10 px-3">
+          <Link
+            href="/dashboard"
+            className="flex h-10 w-full items-center justify-center rounded-lg bg-white px-1 xl:px-3"
+          >
+            <Image
+              src={logo}
+              alt={t('app.name')}
+              priority
+              sizes="160px"
+              className="hidden h-7 w-auto xl:block"
+            />
+            <Image
+              src={mark}
+              alt={t('app.name')}
+              priority
+              sizes="36px"
+              className="h-7 w-auto xl:hidden"
+            />
+          </Link>
+        </div>
         <SidebarNav variant="rail" permissions={user.permissions} />
       </aside>
 

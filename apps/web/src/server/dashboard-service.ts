@@ -2,11 +2,7 @@ import { computeNextDueDate, todayInTimeZone, type EquipmentStatus } from '@tool
 import type { PrismaClient } from '@toolcare/db';
 import { getDb } from './db';
 import { getEnv } from './env';
-import {
-  dateOnlyToIso,
-  deriveReadTimeEquipmentStatus,
-  isoToDateOnly,
-} from './equipment-service';
+import { dateOnlyToIso, deriveReadTimeEquipmentStatus, isoToDateOnly } from './equipment-service';
 
 /**
  * Dashboard & reporting service (DASHBOARD_DESIGN.md, AC-DSH-01..03, C-08).

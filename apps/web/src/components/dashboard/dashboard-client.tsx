@@ -226,7 +226,7 @@ export function DashboardClient({
               href={kpi.href}
               className="group border-border hover:border-royal/60 flex flex-col gap-3 rounded-(--radius-card) border bg-white p-4 transition-colors duration-150 ease-out"
             >
-              <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-muted text-xs leading-snug font-medium">{kpi.label}</span>
                 <span
                   className={`inline-flex size-8 shrink-0 items-center justify-center rounded-lg ${kpi.bg} ${kpi.tone}`}
@@ -234,7 +234,7 @@ export function DashboardClient({
                   <Icon size={16} aria-hidden="true" />
                 </span>
               </div>
-              <div className="flex items-end justify-between gap-2">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-navy text-2xl font-semibold tabular-nums">{kpi.value}</span>
                 <ChevronRight
                   size={16}

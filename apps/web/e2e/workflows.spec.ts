@@ -201,7 +201,7 @@ test.describe('end-to-end calibration, certificate & keyboard workflows (AC-UI-0
 
     for (const f of files) {
       await page.locator('#cert-file').setInputFiles(f);
-      await page.getByRole('button', { name: 'Upload' }).click();
+      await page.getByRole('button', { name: 'Upload', exact: true }).click();
       await expect(page.getByText(f.name, { exact: true })).toBeVisible();
 
       const dlLink = page.getByRole('link', { name: `Download ${f.name}` });

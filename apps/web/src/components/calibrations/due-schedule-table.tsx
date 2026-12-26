@@ -4,11 +4,7 @@ import { CalendarCheck2 } from 'lucide-react';
 import Link from 'next/link';
 import { useMemo } from 'react';
 import { formatCalendarDate, type EquipmentStatus } from '@toolcare/domain';
-import {
-  SortableTh,
-  compareNullableValues,
-  useTableSort,
-} from '@/components/ui/sortable-table';
+import { SortableTh, compareNullableValues, useTableSort } from '@/components/ui/sortable-table';
 import { StatusBadge } from '@/components/ui/status-badge';
 
 export interface DueScheduleRow {

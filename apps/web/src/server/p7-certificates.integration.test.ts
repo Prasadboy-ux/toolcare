@@ -334,7 +334,9 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
 
       const dbCert = await db.certificate.findUniqueOrThrow({ where: { id: created.id } });
       createdStorageKeys.push(dbCert.storageKey);
-      expect(dbCert.storageKey).toMatch(new RegExp(`^\\d{4}\\/\\d{2}\\/[0-9a-f-]{36}\\.${tc.ext}$`));
+      expect(dbCert.storageKey).toMatch(
+        new RegExp(`^\\d{4}\\/\\d{2}\\/[0-9a-f-]{36}\\.${tc.ext}$`),
+      );
       expect(dbCert.storageKey).not.toContain('PASS');
 
       const absPath = path.resolve(storageRoot, dbCert.storageKey);
@@ -349,7 +351,9 @@ describe('P7 certificates acceptance criteria (AC-CRT-01..05, AC-CAL-06)', () =>
       );
       expect(dlRes.status).toBe(200);
       expect(dlRes.headers.get('content-type')).toBe(tc.mime);
-      expect(dlRes.headers.get('content-disposition')).toContain(`attachment; filename="${tc.name}"`);
+      expect(dlRes.headers.get('content-disposition')).toContain(
+        `attachment; filename="${tc.name}"`,
+      );
       expect(dlRes.headers.get('x-content-type-options')).toBe('nosniff');
       expect(dlRes.headers.get('cache-control')).toBe('private, no-store');
       expect(Buffer.from(await dlRes.arrayBuffer())).toEqual(tc.bytes);

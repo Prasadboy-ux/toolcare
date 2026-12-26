@@ -2,11 +2,7 @@
 
 import Link from 'next/link';
 import { useMemo } from 'react';
-import {
-  SortableTh,
-  compareNullableValues,
-  useTableSort,
-} from '@/components/ui/sortable-table';
+import { SortableTh, compareNullableValues, useTableSort } from '@/components/ui/sortable-table';
 
 export interface DepartmentSummaryRow {
   readonly departmentId: string;
@@ -60,6 +56,7 @@ export function DepartmentSummaryTable({
         <thead>
           <tr>
             <SortableTh
+              compact
               sortKey="departmentName"
               label="Department"
               activeKey={sort.key}
@@ -67,6 +64,7 @@ export function DepartmentSummaryTable({
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="total"
               label="Total"
               align="right"
@@ -75,6 +73,7 @@ export function DepartmentSummaryTable({
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="available"
               label="Available"
               align="right"
@@ -83,6 +82,7 @@ export function DepartmentSummaryTable({
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="restricted"
               label="Restricted"
               align="right"
@@ -91,6 +91,7 @@ export function DepartmentSummaryTable({
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="dueSoon"
               label="Due soon"
               align="right"
@@ -99,6 +100,7 @@ export function DepartmentSummaryTable({
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="overdue"
               label="Overdue"
               align="right"
@@ -107,24 +109,27 @@ export function DepartmentSummaryTable({
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="underMaintenance"
-              label="Maintenance"
+              label="Maint."
               align="right"
               activeKey={sort.key}
               direction={sort.dir}
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="outOfService"
-              label="Out of service"
+              label="Out of svc"
               align="right"
               activeKey={sort.key}
               direction={sort.dir}
               onSort={toggleSort}
             />
             <SortableTh
+              compact
               sortKey="onTimePct"
-              label="In-schedule"
+              label="On-time %"
               align="right"
               activeKey={sort.key}
               direction={sort.dir}
@@ -142,7 +147,7 @@ export function DepartmentSummaryTable({
           ) : (
             sortedRows.map((r) => (
               <tr key={r.departmentId} className="hover:bg-bg/50 transition-colors duration-150">
-                <td className="border-border border-b px-4 py-3 font-medium">
+                <td className="border-border border-b px-2 py-3 font-medium">
                   <Link
                     href={`/equipment?departmentId=${r.departmentId}`}
                     className="text-royal-strong hover:underline"
@@ -150,36 +155,36 @@ export function DepartmentSummaryTable({
                     {r.departmentName}
                   </Link>
                 </td>
-                <td className="border-border text-navy border-b px-4 py-3 text-right tabular-nums">
+                <td className="border-border text-navy border-b px-2 py-3 text-right tabular-nums">
                   {r.total}
                 </td>
-                <td className="border-border text-navy border-b px-4 py-3 text-right tabular-nums">
+                <td className="border-border text-navy border-b px-2 py-3 text-right tabular-nums">
                   {r.available}
                 </td>
-                <td className="border-border text-navy border-b px-4 py-3 text-right tabular-nums">
+                <td className="border-border text-navy border-b px-2 py-3 text-right tabular-nums">
                   {r.restricted}
                 </td>
-                <td className="border-border text-navy border-b px-4 py-3 text-right tabular-nums">
+                <td className="border-border text-navy border-b px-2 py-3 text-right tabular-nums">
                   {r.dueSoon}
                 </td>
                 <td
-                  className={`border-border border-b px-4 py-3 text-right tabular-nums ${
+                  className={`border-border border-b px-2 py-3 text-right tabular-nums ${
                     r.overdue > 0 ? 'text-status-overdue font-semibold' : 'text-navy'
                   }`}
                 >
                   {r.overdue}
                 </td>
-                <td className="border-border text-navy border-b px-4 py-3 text-right tabular-nums">
+                <td className="border-border text-navy border-b px-2 py-3 text-right tabular-nums">
                   {r.underMaintenance}
                 </td>
                 <td
-                  className={`border-border border-b px-4 py-3 text-right tabular-nums ${
+                  className={`border-border border-b px-2 py-3 text-right tabular-nums ${
                     r.outOfService > 0 ? 'text-status-out font-semibold' : 'text-navy'
                   }`}
                 >
                   {r.outOfService}
                 </td>
-                <td className="border-border text-navy border-b px-4 py-3 text-right whitespace-nowrap tabular-nums">
+                <td className="border-border text-navy border-b px-2 py-3 text-right whitespace-nowrap tabular-nums">
                   {r.onTimePct === null ? 'n/a' : `${r.onTimePct.toFixed(1)}%`}
                 </td>
               </tr>

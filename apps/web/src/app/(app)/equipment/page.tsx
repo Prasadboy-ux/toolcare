@@ -29,11 +29,7 @@ export default async function EquipmentListPage({
   const session = await requireActiveSession('equipment:read');
   const params = await searchParams;
   const restrictedOnly =
-    params.restrictedOnly === 'true'
-      ? 'true'
-      : params.restrictedOnly === 'false'
-        ? 'false'
-        : '';
+    params.restrictedOnly === 'true' ? 'true' : params.restrictedOnly === 'false' ? 'false' : '';
 
   return (
     <div className="flex flex-col gap-6">

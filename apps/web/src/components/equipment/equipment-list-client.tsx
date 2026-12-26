@@ -253,9 +253,7 @@ export function EquipmentListClient({
         </div>
 
         <div
-          className={`grid gap-4 md:grid-cols-3 lg:grid-cols-6 ${
-            mobileFiltersOpen ? 'grid' : 'hidden md:grid'
-          }`}
+          className={`grid gap-4 md:grid-cols-3 ${mobileFiltersOpen ? 'grid' : 'hidden md:grid'}`}
         >
           <FormField id="eq-search" label="Search" className="hidden md:flex">
             <input
