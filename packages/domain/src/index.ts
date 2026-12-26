@@ -39,3 +39,17 @@ export {
   isAccountLocked,
   type LockoutOutcome,
 } from './lockout';
+export {
+  CALIBRATION_RESULTS,
+  EQUIPMENT_STATUSES,
+  INVESTIGATION_DECISIONS,
+  computeNextDueDate,
+  daysBetweenIsoDates,
+  deriveEquipmentStatus,
+  type CalibrationResult,
+  type DerivedEquipmentStatus,
+  type EquipmentStatus,
+  type InvestigationDecision,
+  type StatusDerivationInput,
+} from './status';
+export { buildCsv, csvCell } from './csv';

@@ -24,6 +24,14 @@ enum SessionState {
   MFA_ENROLL_REQUIRED
 }
 
+enum EquipmentStatus {
+  AVAILABLE
+  CALIBRATION_DUE
+  OVERDUE
+  UNDER_MAINTENANCE
+  OUT_OF_SERVICE
+}
+
 model Role {
   id          String           @id @db.Uuid
   name        String           @unique @db.VarChar(40)
@@ -64,34 +72,37 @@ model Department {
   createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt  DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  headUser User?  @relation("DepartmentHead", fields: [headUserId], references: [id], onDelete: Restrict)
-  users    User[] @relation("DepartmentMembers")
+  headUser  User?       @relation("DepartmentHead", fields: [headUserId], references: [id], onDelete: Restrict)
+  users     User[]      @relation("DepartmentMembers")
+  equipment Equipment[]
 
   @@index([deletedAt])
   @@map("departments")
 }
 
 model Location {
-  id          String    @id @db.Uuid
-  code        String    @unique @db.VarChar(40)
-  name        String    @db.VarChar(150)
-  description String?   @db.VarChar(255)
-  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id          String      @id @db.Uuid
+  code        String      @unique @db.VarChar(40)
+  name        String      @db.VarChar(150)
+  description String?     @db.VarChar(255)
+  deletedAt   DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  equipment   Equipment[]
 
   @@index([deletedAt])
   @@map("locations")
 }
 
 model EquipmentCategory {
-  id          String    @id @db.Uuid
-  code        String    @unique @db.VarChar(40)
-  name        String    @db.VarChar(150)
-  description String?   @db.VarChar(255)
-  deletedAt   DateTime? @map("deleted_at") @db.Timestamptz(3)
-  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id          String      @id @db.Uuid
+  code        String      @unique @db.VarChar(40)
+  name        String      @db.VarChar(150)
+  description String?     @db.VarChar(255)
+  deletedAt   DateTime?   @map("deleted_at") @db.Timestamptz(3)
+  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  equipment   Equipment[]
 
   @@index([deletedAt])
   @@map("equipment_categories")
@@ -124,6 +135,8 @@ model User {
   activationTokens   ActivationToken[]
   mfaRecoveryCodes   MfaRecoveryCode[]
   auditLogs          AuditLog[]
+  ownedEquipment     Equipment[]              @relation("EquipmentOwner")
+  statusChanges      EquipmentStatusHistory[]
 
   @@index([status, roleId])
   @@index([departmentId])
@@ -249,4 +262,58 @@ model AuditLog {
   @@index([actorUserId, occurredAt])
   @@index([entityType, entityId])
   @@map("audit_logs")
+}
+
+model Equipment {
+  id                      String          @id @db.Uuid
+  equipmentCode           String          @unique @map("equipment_code") @db.VarChar(60)
+  name                    String          @db.VarChar(200)
+  categoryId              String          @map("category_id") @db.Uuid
+  manufacturer            String          @db.VarChar(120)
+  model                   String          @db.VarChar(120)
+  serialNumber            String          @map("serial_number") @db.VarChar(120)
+  departmentId            String          @map("department_id") @db.Uuid
+  locationId              String          @map("location_id") @db.Uuid
+  ownerUserId             String?         @map("owner_user_id") @db.Uuid
+  calibrationRequired     Boolean         @default(true) @map("calibration_required")
+  calibrationIntervalDays Int?            @map("calibration_interval_days")
+  acceptanceCriteria      String          @map("acceptance_criteria")
+  lastCalibrationDate     DateTime?       @map("last_calibration_date") @db.Date
+  nextDueDate             DateTime?       @map("next_due_date") @db.Date
+  currentStatus           EquipmentStatus @default(AVAILABLE) @map("current_status")
+  restrictedUse           Boolean         @default(false) @map("restricted_use")
+  restrictionText         String?         @map("restriction_text")
+  notes                   String?
+  deletedAt               DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  createdAt               DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  category      EquipmentCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  department    Department               @relation(fields: [departmentId], references: [id], onDelete: Restrict)
+  location      Location                 @relation(fields: [locationId], references: [id], onDelete: Restrict)
+  ownerUser     User?                    @relation("EquipmentOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  statusHistory EquipmentStatusHistory[]
+
+  @@index([currentStatus, departmentId])
+  @@index([deletedAt])
+  @@map("equipment")
+}
+
+/// Append-only history of derived equipment status transitions.
+model EquipmentStatusHistory {
+  id              String           @id @db.Uuid
+  equipmentId     String           @map("equipment_id") @db.Uuid
+  previousStatus  EquipmentStatus? @map("previous_status")
+  newStatus       EquipmentStatus  @map("new_status")
+  restrictedUse   Boolean          @default(false) @map("restricted_use")
+  restrictionText String?          @map("restriction_text")
+  reason          String           @db.VarChar(255)
+  changedByUserId String?          @map("changed_by_user_id") @db.Uuid
+  changedAt       DateTime         @default(now()) @map("changed_at") @db.Timestamptz(3)
+
+  equipment Equipment @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  changedBy User?     @relation(fields: [changedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([equipmentId, changedAt])
+  @@map("equipment_status_history")
 }

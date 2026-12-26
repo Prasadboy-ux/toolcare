@@ -205,6 +205,12 @@ export async function softDeleteDepartment(
   if (activeUsers > 0) {
     throw new AppError('CONFLICT', [{ field: 'department', issue: 'has_active_users' }]);
   }
+  const activeEquipment = await db.equipment.count({
+    where: { departmentId: id, deletedAt: null },
+  });
+  if (activeEquipment > 0) {
+    throw new AppError('CONFLICT', [{ field: 'department', issue: 'has_active_equipment' }]);
+  }
 
   await db.$transaction(async (tx) => {
     await tx.department.update({ where: { id }, data: { deletedAt: new Date() } });
@@ -354,6 +360,11 @@ export async function softDeleteLocation(
   const current = await db.location.findFirst({ where: { id, deletedAt: null } });
   if (!current) throw new AppError('NOT_FOUND');
 
+  const activeEquipment = await db.equipment.count({ where: { locationId: id, deletedAt: null } });
+  if (activeEquipment > 0) {
+    throw new AppError('CONFLICT', [{ field: 'location', issue: 'has_active_equipment' }]);
+  }
+
   await db.$transaction(async (tx) => {
     await tx.location.update({ where: { id }, data: { deletedAt: new Date() } });
     await writeAuditLog(tx, {
@@ -501,6 +512,11 @@ export async function softDeleteCategory(
 ): Promise<void> {
   const current = await db.equipmentCategory.findFirst({ where: { id, deletedAt: null } });
   if (!current) throw new AppError('NOT_FOUND');
+
+  const activeEquipment = await db.equipment.count({ where: { categoryId: id, deletedAt: null } });
+  if (activeEquipment > 0) {
+    throw new AppError('CONFLICT', [{ field: 'category', issue: 'has_active_equipment' }]);
+  }
 
   await db.$transaction(async (tx) => {
     await tx.equipmentCategory.update({ where: { id }, data: { deletedAt: new Date() } });

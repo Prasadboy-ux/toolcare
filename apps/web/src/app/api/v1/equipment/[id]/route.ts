@@ -1,0 +1,60 @@
+import { z } from 'zod';
+import { isUuid } from '@toolcare/domain';
+import { getEquipmentById, softDeleteEquipment, updateEquipment } from '@/server/equipment-service';
+import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
+
+const updateSchema = z.object({
+  name: z.string().trim().min(2).max(200).optional(),
+  categoryId: z.uuid().optional(),
+  manufacturer: z.string().trim().min(1).max(120).optional(),
+  model: z.string().trim().min(1).max(120).optional(),
+  serialNumber: z.string().trim().min(1).max(120).optional(),
+  departmentId: z.uuid().optional(),
+  locationId: z.uuid().optional(),
+  ownerUserId: z.uuid().nullable().optional(),
+  calibrationRequired: z.boolean().optional(),
+  calibrationIntervalDays: z.number().int().positive().max(3650).nullable().optional(),
+  acceptanceCriteria: z.string().trim().min(1).max(2000).optional(),
+  notes: z.string().trim().max(2000).nullable().optional(),
+});
+
+export const GET = defineApiRoute<{ id: string }>(
+  { auth: 'session', permission: 'equipment:read' },
+  async ({ params, requestId }) => {
+    if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
+    const data = await getEquipmentById(params.id);
+    return Response.json(
+      { data },
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
+    );
+  },
+);
+
+export const PATCH = defineApiRoute<{ id: string }>(
+  { auth: 'session', permission: 'equipment:update' },
+  async ({ request, params, session, ipAddress, requestId }) => {
+    if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
+    const body = await parseJsonBody(request, updateSchema);
+    const data = await updateEquipment(
+      { id: session.user.id, ipAddress, requestId },
+      params.id,
+      body,
+    );
+    return Response.json(
+      { data },
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
+    );
+  },
+);
+
+export const DELETE = defineApiRoute<{ id: string }>(
+  { auth: 'session', permission: 'equipment:delete' },
+  async ({ params, session, ipAddress, requestId }) => {
+    if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
+    await softDeleteEquipment({ id: session.user.id, ipAddress, requestId }, params.id);
+    return Response.json(
+      { ok: true },
+      { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
+    );
+  },
+);
