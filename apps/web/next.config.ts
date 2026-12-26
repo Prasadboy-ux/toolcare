@@ -11,7 +11,7 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   transpilePackages: ['@toolcare/domain', '@toolcare/db'],
-  serverExternalPackages: ['pg', 'pino'],
+  serverExternalPackages: ['pg', 'pino', '@node-rs/argon2', 'nodemailer'],
   outputFileTracingRoot: path.resolve(import.meta.dirname, '../..'),
   async headers() {
     // The Content-Security-Policy is set per request in src/proxy.ts because it carries a nonce.

@@ -1,7 +1,20 @@
 import { AppShell } from '@/components/app-shell/app-shell';
-import { getEnv } from '@/server/env';
+import { requireActiveSession } from '@/server/page-auth';
+import { getCompanySettings } from '@/server/settings-service';
 
-// Authentication and role-aware navigation are added in phase P2.
-export default function AppLayout({ children }: { children: React.ReactNode }) {
-  return <AppShell companyName={getEnv().COMPANY_NAME}>{children}</AppShell>;
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const session = await requireActiveSession();
+  const settings = await getCompanySettings();
+  return (
+    <AppShell
+      companyName={settings.companyName}
+      user={{
+        fullName: session.user.fullName,
+        role: session.user.role,
+        permissions: session.user.permissions,
+      }}
+    >
+      {children}
+    </AppShell>
+  );
 }

@@ -7,6 +7,7 @@ export default defineConfig({
   },
   test: {
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+    exclude: ['src/**/*.integration.test.ts'],
     environment: 'node',
     coverage: {
       provider: 'v8',
