@@ -32,6 +32,30 @@ enum EquipmentStatus {
   OUT_OF_SERVICE
 }
 
+enum CalibrationResult {
+  PASS
+  FAIL
+  CONDITIONAL_RESTRICTED_USE
+}
+
+enum PerformedByType {
+  INTERNAL
+  EXTERNAL
+}
+
+enum InvestigationStatus {
+  OPEN
+  CLOSED
+}
+
+enum InvestigationDecision {
+  RELEASE_UNRESTRICTED
+  RELEASE_RESTRICTED
+  KEEP_OUT_OF_SERVICE
+  RECALIBRATE_REQUIRED
+  DISPOSE
+}
+
 model Role {
   id          String           @id @db.Uuid
   name        String           @unique @db.VarChar(40)
@@ -135,8 +159,12 @@ model User {
   activationTokens   ActivationToken[]
   mfaRecoveryCodes   MfaRecoveryCode[]
   auditLogs          AuditLog[]
-  ownedEquipment     Equipment[]              @relation("EquipmentOwner")
-  statusChanges      EquipmentStatusHistory[]
+  ownedEquipment        Equipment[]              @relation("EquipmentOwner")
+  statusChanges         EquipmentStatusHistory[]
+  uploadedCertificates  Certificate[]            @relation("CertificateUploader")
+  recordedCalibrations  CalibrationRecord[]      @relation("CalibrationRecorder")
+  openedInvestigations  Investigation[]          @relation("InvestigationOpener")
+  decidedInvestigations Investigation[]          @relation("InvestigationDecider")
 
   @@index([status, roleId])
   @@index([departmentId])
@@ -291,8 +319,11 @@ model Equipment {
   category      EquipmentCategory        @relation(fields: [categoryId], references: [id], onDelete: Restrict)
   department    Department               @relation(fields: [departmentId], references: [id], onDelete: Restrict)
   location      Location                 @relation(fields: [locationId], references: [id], onDelete: Restrict)
-  ownerUser     User?                    @relation("EquipmentOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
-  statusHistory EquipmentStatusHistory[]
+  ownerUser          User?                    @relation("EquipmentOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  statusHistory      EquipmentStatusHistory[]
+  certificates       Certificate[]
+  calibrationRecords CalibrationRecord[]
+  investigations     Investigation[]
 
   @@index([currentStatus, departmentId])
   @@index([deletedAt])
@@ -316,4 +347,83 @@ model EquipmentStatusHistory {
 
   @@index([equipmentId, changedAt])
   @@map("equipment_status_history")
+}
+
+model Certificate {
+  id               String    @id @db.Uuid
+  originalFilename String    @map("original_filename") @db.VarChar(255)
+  storageKey       String    @unique @map("storage_key") @db.VarChar(255)
+  mimeType         String    @map("mime_type") @db.VarChar(100)
+  sizeBytes        BigInt    @map("size_bytes")
+  sha256           String    @db.Char(64)
+  equipmentId      String?   @map("equipment_id") @db.Uuid
+  uploadedByUserId String    @map("uploaded_by_user_id") @db.Uuid
+  uploadedAt       DateTime  @default(now()) @map("uploaded_at") @db.Timestamptz(3)
+  deletedAt        DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  equipment          Equipment?          @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  uploadedBy         User                @relation("CertificateUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  calibrationRecords CalibrationRecord[]
+
+  @@index([equipmentId])
+  @@index([sha256])
+  @@index([deletedAt])
+  @@map("certificates")
+}
+
+/// Append-only calibration records (AC-CAL-04, AC-CAL-05). No UPDATE, DELETE or TRUNCATE allowed.
+model CalibrationRecord {
+  id                     String            @id @db.Uuid
+  equipmentId            String            @map("equipment_id") @db.Uuid
+  performedOn            DateTime          @map("performed_on") @db.Date
+  nextDueDate            DateTime?         @map("next_due_date") @db.Date
+  result                 CalibrationResult
+  restrictionDescription String?           @map("restriction_description")
+  performedByType        PerformedByType   @map("performed_by_type")
+  performedByName        String            @map("performed_by_name") @db.VarChar(150)
+  calibrationStandard    String?           @map("calibration_standard") @db.VarChar(200)
+  asFoundNotes           String?           @map("as_found_notes")
+  asLeftNotes            String?           @map("as_left_notes")
+  certificateId          String?           @map("certificate_id") @db.Uuid
+  supersedesRecordId     String?           @unique @map("supersedes_record_id") @db.Uuid
+  recordedByUserId       String            @map("recorded_by_user_id") @db.Uuid
+  recordedAt             DateTime          @default(now()) @map("recorded_at") @db.Timestamptz(3)
+
+  equipment     Equipment          @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  certificate   Certificate?       @relation(fields: [certificateId], references: [id], onDelete: Restrict)
+  supersedes    CalibrationRecord? @relation("CalibrationSupersession", fields: [supersedesRecordId], references: [id], onDelete: Restrict)
+  supersededBy  CalibrationRecord? @relation("CalibrationSupersession")
+  recordedBy    User               @relation("CalibrationRecorder", fields: [recordedByUserId], references: [id], onDelete: Restrict)
+  investigation Investigation?
+
+  @@index([equipmentId, performedOn(sort: Desc)])
+  @@map("calibration_records")
+}
+
+model Investigation {
+  id                  String                 @id @db.Uuid
+  equipmentId         String                 @map("equipment_id") @db.Uuid
+  calibrationRecordId String                 @unique @map("calibration_record_id") @db.Uuid
+  triggerResult       CalibrationResult      @map("trigger_result")
+  status              InvestigationStatus    @default(OPEN)
+  rootCause           String?                @map("root_cause")
+  impactAssessment    String?                @map("impact_assessment")
+  correctiveAction    String?                @map("corrective_action")
+  decision            InvestigationDecision?
+  decisionNotes       String?                @map("decision_notes")
+  restrictionText     String?                @map("restriction_text")
+  decidedByUserId     String?                @map("decided_by_user_id") @db.Uuid
+  decidedAt           DateTime?              @map("decided_at") @db.Timestamptz(3)
+  openedByUserId      String                 @map("opened_by_user_id") @db.Uuid
+  openedAt            DateTime               @default(now()) @map("opened_at") @db.Timestamptz(3)
+  updatedAt           DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  equipment         Equipment         @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  calibrationRecord CalibrationRecord @relation(fields: [calibrationRecordId], references: [id], onDelete: Restrict)
+  openedBy          User              @relation("InvestigationOpener", fields: [openedByUserId], references: [id], onDelete: Restrict)
+  decidedBy         User?             @relation("InvestigationDecider", fields: [decidedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([equipmentId, status])
+  @@index([status, openedAt])
+  @@map("investigations")
 }
