@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, Ban, Pencil, Trash2 } from 'lucide-react';
+import { AlertTriangle, Ban, Download, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
@@ -45,6 +45,42 @@ interface StatusHistoryRow {
   changedAt: string;
 }
 
+interface CalibrationRow {
+  id: string;
+  performedOn: string;
+  nextDueDate: string | null;
+  result: string;
+  performedByName: string;
+  supersededByRecordId: string | null;
+  certificateId: string | null;
+  certificateFilename: string | null;
+  certificateWithdrawn: boolean;
+}
+
+interface MaintenanceRow {
+  id: string;
+  maintenanceType: string;
+  completionStatus: string;
+  title: string;
+  startedOn: string;
+  completedOn: string | null;
+}
+
+interface CertificateRow {
+  id: string;
+  originalFilename: string;
+  sizeBytes: number;
+  uploadedAt: string;
+}
+
+interface InvestigationRow {
+  id: string;
+  triggerResult: string;
+  status: string;
+  decision: string | null;
+  openedAt: string;
+}
+
 interface EquipmentDetailClientProps {
   equipment: EquipmentDetailData;
   canUpdate: boolean;
@@ -70,23 +106,53 @@ export function EquipmentDetailClient({
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>('overview');
   const [history, setHistory] = useState<StatusHistoryRow[]>([]);
+  const [calibrations, setCalibrations] = useState<CalibrationRow[]>([]);
+  const [maintenance, setMaintenance] = useState<MaintenanceRow[]>([]);
+  const [certificates, setCertificates] = useState<CertificateRow[]>([]);
+  const [investigations, setInvestigations] = useState<InvestigationRow[]>([]);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (tab !== 'history') return;
     let cancelled = false;
-    void apiRequest<{ data: StatusHistoryRow[] }>(`/api/v1/equipment/${equipment.id}/history`).then(
-      (res) => {
-        if (cancelled || !res.ok) return;
-        setHistory(res.data.data);
-      },
-    );
+    if (tab === 'history') {
+      void apiRequest<{ data: StatusHistoryRow[] }>(
+        `/api/v1/equipment/${equipment.id}/history`,
+      ).then((res) => {
+        if (!cancelled && res.ok) setHistory(res.data.data);
+      });
+    } else if (tab === 'calibrations') {
+      void apiRequest<{ data: CalibrationRow[] }>(
+        `/api/v1/equipment/${equipment.id}/calibrations`,
+      ).then((res) => {
+        if (!cancelled && res.ok) setCalibrations(res.data.data);
+      });
+    } else if (tab === 'maintenance') {
+      void apiRequest<{ data: MaintenanceRow[] }>(
+        `/api/v1/equipment/${equipment.id}/maintenance`,
+      ).then((res) => {
+        if (!cancelled && res.ok) setMaintenance(res.data.data);
+      });
+    } else if (tab === 'certificates') {
+      void apiRequest<{ data: CertificateRow[] }>(
+        `/api/v1/certificates?equipmentId=${equipment.id}`,
+      ).then((res) => {
+        if (!cancelled && res.ok) setCertificates(res.data.data);
+      });
+    } else if (tab === 'investigations' && canReadInvestigations) {
+      void apiRequest<{ data: (InvestigationRow & { equipmentId: string })[] }>(
+        '/api/v1/investigations',
+      ).then((res) => {
+        if (!cancelled && res.ok) {
+          setInvestigations(res.data.data.filter((r) => r.equipmentId === equipment.id));
+        }
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [tab, equipment.id]);
+  }, [tab, equipment.id, canReadInvestigations]);
 
   async function handleDelete() {
     setDeleting(true);
@@ -268,6 +334,163 @@ export function EquipmentDetailClient({
         </div>
       ) : null}
 
+      {tab === 'calibrations' ? (
+        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+          <table className="w-full text-left text-sm">
+            <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3 font-medium">Performed on</th>
+                <th className="px-4 py-3 font-medium">Result</th>
+                <th className="px-4 py-3 font-medium">Next due</th>
+                <th className="px-4 py-3 font-medium">Performed by</th>
+                <th className="px-4 py-3 font-medium">Certificate</th>
+              </tr>
+            </thead>
+            <tbody className="divide-border divide-y">
+              {calibrations.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="text-muted px-4 py-8 text-center">
+                    No calibration records yet.
+                  </td>
+                </tr>
+              ) : (
+                calibrations.map((c) => (
+                  <tr key={c.id} className={c.supersededByRecordId ? 'opacity-60' : undefined}>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <Link
+                        href={`/calibrations/${c.id}`}
+                        className="text-royal-strong font-medium hover:underline"
+                      >
+                        {formatCalendarDate(c.performedOn)}
+                      </Link>
+                      {c.supersededByRecordId ? (
+                        <span className="text-muted ms-2 text-xs">(Superseded)</span>
+                      ) : null}
+                    </td>
+                    <td className="text-navy px-4 py-3 font-medium">
+                      {c.result.replace(/_/g, ' ')}
+                    </td>
+                    <td className="text-navy px-4 py-3 whitespace-nowrap">
+                      {c.nextDueDate ? formatCalendarDate(c.nextDueDate) : '—'}
+                    </td>
+                    <td className="text-muted px-4 py-3">{c.performedByName}</td>
+                    <td className="px-4 py-3">
+                      {c.certificateId ? (
+                        c.certificateWithdrawn ? (
+                          <span className="text-status-due text-xs font-medium">
+                            Certificate withdrawn
+                          </span>
+                        ) : (
+                          <a
+                            href={`/api/v1/certificates/${c.certificateId}/download`}
+                            className="text-royal-strong text-xs font-medium hover:underline"
+                          >
+                            {c.certificateFilename}
+                          </a>
+                        )
+                      ) : (
+                        <span className="text-muted">—</span>
+                      )}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {tab === 'maintenance' ? (
+        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+          <table className="w-full text-left text-sm">
+            <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3 font-medium">Title</th>
+                <th className="px-4 py-3 font-medium">Type</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Started</th>
+                <th className="px-4 py-3 font-medium">Completed</th>
+              </tr>
+            </thead>
+            <tbody className="divide-border divide-y">
+              {maintenance.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="text-muted px-4 py-8 text-center">
+                    No maintenance records yet.
+                  </td>
+                </tr>
+              ) : (
+                maintenance.map((m) => (
+                  <tr key={m.id}>
+                    <td className="px-4 py-3">
+                      <Link
+                        href={`/maintenance/${m.id}`}
+                        className="text-royal-strong font-medium hover:underline"
+                      >
+                        {m.title}
+                      </Link>
+                    </td>
+                    <td className="text-navy px-4 py-3">{m.maintenanceType}</td>
+                    <td className="text-navy px-4 py-3 font-medium">{m.completionStatus}</td>
+                    <td className="text-muted px-4 py-3 whitespace-nowrap">
+                      {formatCalendarDate(m.startedOn)}
+                    </td>
+                    <td className="text-muted px-4 py-3 whitespace-nowrap">
+                      {m.completedOn ? formatCalendarDate(m.completedOn) : '—'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      {tab === 'certificates' ? (
+        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+          <table className="w-full text-left text-sm">
+            <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3 font-medium">Filename</th>
+                <th className="px-4 py-3 font-medium">Size</th>
+                <th className="px-4 py-3 font-medium">Uploaded</th>
+                <th className="px-4 py-3 text-right font-medium">Download</th>
+              </tr>
+            </thead>
+            <tbody className="divide-border divide-y">
+              {certificates.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="text-muted px-4 py-8 text-center">
+                    No certificates linked directly to this instrument yet.
+                  </td>
+                </tr>
+              ) : (
+                certificates.map((cert) => (
+                  <tr key={cert.id}>
+                    <td className="text-navy px-4 py-3 font-medium">{cert.originalFilename}</td>
+                    <td className="text-muted px-4 py-3">
+                      {Math.max(1, Math.round(cert.sizeBytes / 1024))} KB
+                    </td>
+                    <td className="text-muted px-4 py-3 whitespace-nowrap">
+                      {formatDate(new Date(cert.uploadedAt), timeZone)}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <a
+                        href={`/api/v1/certificates/${cert.id}/download`}
+                        className={buttonClasses('secondary')}
+                      >
+                        <Download size={14} aria-hidden="true" />
+                        Download
+                      </a>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
       {tab === 'history' ? (
         <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
           <table className="w-full text-left text-sm">
@@ -309,19 +532,52 @@ export function EquipmentDetailClient({
         </div>
       ) : null}
 
-      {tab === 'calibrations' ||
-      tab === 'maintenance' ||
-      tab === 'certificates' ||
-      tab === 'investigations' ? (
-        <div className="border-border shadow-card text-muted rounded-(--radius-card) border bg-white p-6 text-sm">
-          No records loaded for this section yet.
+      {tab === 'investigations' && canReadInvestigations ? (
+        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+          <table className="w-full text-left text-sm">
+            <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
+              <tr>
+                <th className="px-4 py-3 font-medium">Opened</th>
+                <th className="px-4 py-3 font-medium">Trigger</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 font-medium">Decision</th>
+              </tr>
+            </thead>
+            <tbody className="divide-border divide-y">
+              {investigations.length === 0 ? (
+                <tr>
+                  <td colSpan={4} className="text-muted px-4 py-8 text-center">
+                    No investigations for this instrument.
+                  </td>
+                </tr>
+              ) : (
+                investigations.map((inv) => (
+                  <tr key={inv.id}>
+                    <td className="px-4 py-3 whitespace-nowrap">
+                      <Link
+                        href={`/investigations/${inv.id}`}
+                        className="text-royal-strong font-medium hover:underline"
+                      >
+                        {formatDate(new Date(inv.openedAt), timeZone)}
+                      </Link>
+                    </td>
+                    <td className="text-navy px-4 py-3">{inv.triggerResult.replace(/_/g, ' ')}</td>
+                    <td className="text-navy px-4 py-3 font-medium">{inv.status}</td>
+                    <td className="text-muted px-4 py-3">
+                      {inv.decision ? inv.decision.replace(/_/g, ' ') : 'Pending'}
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
         </div>
       ) : null}
 
       <ConfirmDialog
         open={confirmOpen}
         title="Delete equipment?"
-        description={`Soft-delete ${equipment.equipmentCode}. Its equipment code remains reserved. Deletion is blocked while an investigation or corrective maintenance is open.`}
+        description={`Soft-delete ${equipment.equipmentCode}. Its equipment code remains reserved. Deletion is blocked while an investigation or maintenance record is open.`}
         confirmLabel="Delete"
         busy={deleting}
         onCancel={() => setConfirmOpen(false)}
