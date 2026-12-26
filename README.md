@@ -19,7 +19,7 @@ ToolCare is a secure enterprise web application for manufacturing companies to m
 
 **At a glance:** 33 App Router pages · 55 API route handlers · 7 phased PostgreSQL migrations · 29 specification docs · Vitest unit/integration tests + Playwright/axe-core E2E tests.
 
-**Status:** Phases P1–P10 implemented and verified locally, plus Part A & B debugging and UI/UX polish (pending remote CI, staging environment verification, penetration test, UAT, and owner/QA Manager sign-off). See [CHANGELOG.md](CHANGELOG.md), [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md), and [RELEASE_CHECKLIST.md](assets/docs/RELEASE_CHECKLIST.md).
+**Status:** Phases P1–P10 implemented and verified locally, plus Part A & B debugging and UI/UX polish (pending remote CI, staging environment verification, penetration test, UAT, and owner/QA Manager sign-off). See [CHANGELOG.md](CHANGELOG.md), [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md), and [RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md).
 
 ## Why I built ToolCare
 
@@ -58,7 +58,7 @@ I built ToolCare to replace those ad-hoc workflows with a single, structured, tr
 | `apps/web/src/assets/brand` | Cropped brand logo and mark used inside the app and README        |
 | `packages/db`               | Prisma schema, migrations, database client, dev seed              |
 | `packages/domain`           | Pure business logic (dates, RBAC, password, lockout, status, CSV) |
-| `assets/docs`               | Specification (PRD, TRD, database, API, security, test plan, …)   |
+| `docs`                      | Specification (PRD, TRD, database, API, security, test plan, …)   |
 | `assets/logo`               | Original high-resolution brand artwork                            |
 | `infra/db`                  | SQL for local database roles                                      |
 | `scripts`                   | Local DB, SMTP capture, and backup/restore drill helpers          |
@@ -138,17 +138,17 @@ Creates a custom-format `pg_dump` and SHA-256 manifest in `.local/backups/<times
 
 ## Documentation
 
-The full specification and engineering record lives in [`assets/docs`](assets/docs):
+The full specification and engineering record lives in [`docs`](docs):
 
-| Document                                                                                                                                          | What it covers                              |
-| ------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
-| [PRD.md](assets/docs/PRD.md) / [BRD.md](assets/docs/BRD.md) / [MRD.md](assets/docs/MRD.md)                                                        | Product, business, and market requirements  |
-| [TRD.md](assets/docs/TRD.md) / [ARCHITECTURE.md](assets/docs/ARCHITECTURE.md)                                                                     | Technical design and system architecture    |
-| [DATABASE_DESIGN.md](assets/docs/DATABASE_DESIGN.md) / [API_SPECIFICATION.md](assets/docs/API_SPECIFICATION.md)                                   | Schema, roles, and REST API contract        |
-| [AUTHENTICATION_AUTHORIZATION.md](assets/docs/AUTHENTICATION_AUTHORIZATION.md) / [SECURITY_REQUIREMENTS.md](assets/docs/SECURITY_REQUIREMENTS.md) | RBAC, sessions, MFA, and security controls  |
-| [DESIGN_SPECIFICATION.md](assets/docs/DESIGN_SPECIFICATION.md) / [UI_UX_GUIDELINES.md](assets/docs/UI_UX_GUIDELINES.md)                           | Brand tokens, layout, and UI guidelines     |
-| [TEST_PLAN.md](assets/docs/TEST_PLAN.md) / [RELEASE_CHECKLIST.md](assets/docs/RELEASE_CHECKLIST.md)                                               | Verification strategy and release readiness |
-| [DEPLOYMENT_GUIDE.md](assets/docs/DEPLOYMENT_GUIDE.md) / [BACKUP_RECOVERY_PLAN.md](assets/docs/BACKUP_RECOVERY_PLAN.md)                           | Deployment and backup/restore procedures    |
+| Document                                                                                                                            | What it covers                              |
+| ----------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| [PRD.md](docs/PRD.md) / [BRD.md](docs/BRD.md) / [MRD.md](docs/MRD.md)                                                               | Product, business, and market requirements  |
+| [TRD.md](docs/TRD.md) / [ARCHITECTURE.md](docs/ARCHITECTURE.md)                                                                     | Technical design and system architecture    |
+| [DATABASE_DESIGN.md](docs/DATABASE_DESIGN.md) / [API_SPECIFICATION.md](docs/API_SPECIFICATION.md)                                   | Schema, roles, and REST API contract        |
+| [AUTHENTICATION_AUTHORIZATION.md](docs/AUTHENTICATION_AUTHORIZATION.md) / [SECURITY_REQUIREMENTS.md](docs/SECURITY_REQUIREMENTS.md) | RBAC, sessions, MFA, and security controls  |
+| [DESIGN_SPECIFICATION.md](docs/DESIGN_SPECIFICATION.md) / [UI_UX_GUIDELINES.md](docs/UI_UX_GUIDELINES.md)                           | Brand tokens, layout, and UI guidelines     |
+| [TEST_PLAN.md](docs/TEST_PLAN.md) / [RELEASE_CHECKLIST.md](docs/RELEASE_CHECKLIST.md)                                               | Verification strategy and release readiness |
+| [DEPLOYMENT_GUIDE.md](docs/DEPLOYMENT_GUIDE.md) / [BACKUP_RECOVERY_PLAN.md](docs/BACKUP_RECOVERY_PLAN.md)                           | Deployment and backup/restore procedures    |
 
 ## Author
 

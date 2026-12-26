@@ -1,12 +1,12 @@
 # ToolCare — Implementation Notes
 
-This file records every conflict, gap, owner decision and environment deviation encountered while implementing the specification in `assets/docs/`. Nothing here was silently resolved.
+This file records every conflict, gap, owner decision and environment deviation encountered while implementing the specification in `docs/` (originally housed in `assets/docs/` during P1–P10). Nothing here was silently resolved.
 
 Last updated: Phase P10 complete (local verification finished; owner staging/sign-off actions listed in Section 7).
 
 ## 1. Where the specification lives
 
-The task brief refers to a `docs/` folder. The specification is actually in `assets/docs/` (29 files, including the 20 named in the brief). `IMPLEMENTATION_PLAN.md` shows `docs/` at the repository root. The files were left where they are; no specification document was edited or moved.
+The task brief refers to a `docs/` folder. Originally the 29 specification files lived in `assets/docs/`, and were subsequently moved into `docs/` at the repository root on `chore/repo-polish` with all links updated.
 
 ## 2. Document conflicts, gaps, and resolutions
 
