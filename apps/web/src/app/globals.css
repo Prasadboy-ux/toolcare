@@ -40,7 +40,9 @@
   --breakpoint-xl: 75rem;
 
   --radius-card: 0.75rem;
-  --shadow-card: 0 1px 2px rgb(23 32 51 / 0.06);
+  /* Static cards use crisp 1 px #E8ECF2 hairline borders; reserve shadows for overlays/menus. */
+  --shadow-card: none;
+  --shadow-popover: 0 10px 25px -5px rgb(23 32 51 / 0.12), 0 4px 10px -4px rgb(23 32 51 / 0.08);
 }
 
 @layer base {

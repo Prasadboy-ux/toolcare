@@ -13,7 +13,7 @@ interface FormFieldProps {
   className?: string;
 }
 
-/** Accessible labeled form field wrapper (UI_UX_GUIDELINES.md §5, §9). */
+/** Accessible labeled form field wrapper (UI_UX_GUIDELINES.md §5, §9, strict 4 px spacing grid). */
 export function FormField({
   id,
   label,
@@ -24,7 +24,7 @@ export function FormField({
   className,
 }: FormFieldProps) {
   return (
-    <div className={clsx('flex flex-col gap-1.5', className)}>
+    <div className={clsx('flex flex-col gap-2', className)}>
       <label htmlFor={id} className="text-navy text-sm font-medium">
         {label}
         {required ? (
@@ -38,7 +38,7 @@ export function FormField({
         <p
           id={`${id}-error`}
           role="alert"
-          className="text-status-overdue flex items-start gap-1.5 text-xs font-medium"
+          className="text-status-overdue flex items-start gap-2 text-xs font-medium"
         >
           <AlertCircle size={14} aria-hidden="true" className="mt-0.5 shrink-0" />
           <span>{error}</span>
@@ -53,10 +53,10 @@ export function FormField({
 }
 
 export const inputClasses =
-  'min-h-11 w-full rounded-lg border border-input bg-white px-3 text-base text-navy placeholder:text-muted/70 disabled:bg-bg disabled:text-muted md:min-h-10 md:text-sm';
+  'min-h-11 w-full rounded-lg border border-input bg-white px-3 text-base text-navy placeholder:text-muted/70 transition-colors duration-150 ease-out focus:border-royal disabled:bg-bg disabled:text-muted md:min-h-10 md:text-sm';
 
 export const selectClasses =
-  'min-h-11 w-full rounded-lg border border-input bg-white px-3 text-base text-navy disabled:bg-bg disabled:text-muted md:min-h-10 md:text-sm';
+  'min-h-11 w-full rounded-lg border border-input bg-white px-3 text-base text-navy transition-colors duration-150 ease-out focus:border-royal disabled:bg-bg disabled:text-muted md:min-h-10 md:text-sm';
 
 export const textareaClasses =
-  'min-h-24 w-full resize-y rounded-lg border border-input bg-white px-3 py-2 text-base text-navy placeholder:text-muted/70 disabled:bg-bg disabled:text-muted md:text-sm';
+  'min-h-24 w-full resize-y rounded-lg border border-input bg-white px-3 py-2 text-base text-navy placeholder:text-muted/70 transition-colors duration-150 ease-out focus:border-royal disabled:bg-bg disabled:text-muted md:text-sm';
