@@ -1,11 +1,15 @@
 node_modules
 .next
+out
 dist
 coverage
 .local
+.kilo
 pnpm-lock.yaml
 packages/db/src/generated
+packages/db/.seed-out
 packages/db/prisma/migrations
+apps/web/next-env.d.ts
 assets
 docs/*.md
 !docs/CODE_REVIEW.md

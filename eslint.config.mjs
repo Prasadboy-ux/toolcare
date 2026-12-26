@@ -7,10 +7,14 @@ export default defineConfig([
   globalIgnores([
     '**/node_modules/**',
     '**/.next/**',
+    '**/out/**',
     '**/dist/**',
     '**/coverage/**',
     '.local/**',
+    '.kilo/**',
     'assets/**',
+    'test-results/**',
+    'playwright-report/**',
     'packages/db/src/generated/**',
     'packages/db/.seed-out/**',
     'apps/web/next-env.d.ts',
@@ -19,7 +23,7 @@ export default defineConfig([
   ...nextVitals,
   ...nextTs,
   {
-    settings: { next: { rootDir: 'apps/web/' } },
+    settings: { next: { rootDir: 'apps/web/' }, react: { version: '19.3' } },
     rules: {
       // TRD / IMPLEMENTATION_PLAN: no `any` without a documented exception.
       '@typescript-eslint/no-explicit-any': 'error',

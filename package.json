@@ -15,6 +15,7 @@
     "lint": "eslint .",
     "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
     "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:unit": "pnpm -r --workspace-concurrency=1 test",
     "test:integration": "pnpm --filter @toolcare/db test:integration && pnpm --filter @toolcare/web test:integration",
     "test:integration:db": "pnpm --filter @toolcare/db test:integration",
     "test:integration:web": "pnpm --filter @toolcare/web test:integration",
@@ -24,6 +25,7 @@
     "db:generate": "pnpm --filter @toolcare/db generate",
     "db:migrate": "pnpm --filter @toolcare/db migrate:dev",
     "db:migrate:deploy": "pnpm --filter @toolcare/db migrate:deploy",
+    "db:seed": "node packages/db/scripts/run-seed.mjs",
     "db:status": "pnpm --filter @toolcare/db migrate:status",
     "db:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local-db.ps1",
     "brand:prepare": "pnpm --filter @toolcare/web brand:prepare"
