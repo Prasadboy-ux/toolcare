@@ -1,0 +1,35 @@
+// Prisma schema. Phase P1 contains only the audit log, the first table every later change depends
+// on. Later phases add their tables through reviewed migrations (DATABASE_DESIGN.md section 9).
+//
+// Conventions (DATABASE_DESIGN.md section 1): snake_case tables and columns in the database,
+// PascalCase models here, timestamps stored as UTC timestamptz.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Append-only activity trail (AUDIT_LOG_DESIGN.md). The application role has INSERT and SELECT
+/// only, and a trigger rejects UPDATE, DELETE and TRUNCATE for every role including the owner.
+/// `actorUserId` gets a foreign key to users in the phase that creates the users table (P2).
+model AuditLog {
+  id          BigInt   @id @default(autoincrement())
+  occurredAt  DateTime @default(now()) @map("occurred_at") @db.Timestamptz(3)
+  actorUserId String?  @map("actor_user_id") @db.Uuid
+  action      String   @db.VarChar(80)
+  entityType  String   @map("entity_type") @db.VarChar(80)
+  entityId    String?  @map("entity_id") @db.VarChar(64)
+  ipAddress   String?  @map("ip_address") @db.Inet
+  /// Changed fields (old and new values). Never contains secrets.
+  summary     Json?
+  requestId   String?  @map("request_id") @db.VarChar(64)
+
+  @@index([occurredAt])
+  @@index([actorUserId, occurredAt])
+  @@index([entityType, entityId])
+  @@map("audit_logs")
+}
