@@ -1,0 +1,11 @@
+node_modules
+.next
+dist
+coverage
+.local
+pnpm-lock.yaml
+packages/db/src/generated
+packages/db/prisma/migrations
+assets
+test-results
+playwright-report

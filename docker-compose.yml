@@ -1,0 +1,30 @@
+# Alternative to scripts/local-db.ps1 for machines with Docker. NOT TESTED on the machine where
+# P1 was built (Docker is not installed there). Development only: no real data, no production use.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: toolcare_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?set POSTGRES_ADMIN_PASSWORD in your shell}
+      POSTGRES_DB: postgres
+    ports:
+      - '127.0.0.1:5432:5432'
+    volumes:
+      - toolcare-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U toolcare_admin']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit:latest
+    ports:
+      - '127.0.0.1:1025:1025' # SMTP capture
+      - '127.0.0.1:8025:8025' # web UI
+
+volumes:
+  toolcare-pgdata:
+# After first start, create the roles and databases once:
+#   psql -h 127.0.0.1 -U toolcare_admin -d postgres \
+#     -v migrator_password=... -v app_password=... -f infra/db/init-roles.sql

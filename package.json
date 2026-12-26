@@ -1,0 +1,37 @@
+{
+  "name": "toolcare",
+  "version": "0.1.0",
+  "private": true,
+  "description": "ToolCare: measuring instrument, calibration and maintenance management.",
+  "license": "UNLICENSED",
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @toolcare/web dev",
+    "build": "pnpm --filter @toolcare/web build",
+    "start": "pnpm --filter @toolcare/web start",
+    "lint": "eslint .",
+    "typecheck": "pnpm -r --workspace-concurrency=1 typecheck",
+    "test": "pnpm -r --workspace-concurrency=1 test",
+    "test:integration": "pnpm --filter @toolcare/db test:integration",
+    "test:e2e": "pnpm --filter @toolcare/web test:e2e",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "db:generate": "pnpm --filter @toolcare/db generate",
+    "db:migrate": "pnpm --filter @toolcare/db migrate:dev",
+    "db:migrate:deploy": "pnpm --filter @toolcare/db migrate:deploy",
+    "db:status": "pnpm --filter @toolcare/db migrate:status",
+    "db:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/local-db.ps1",
+    "brand:prepare": "pnpm --filter @toolcare/web brand:prepare"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.5",
+    "eslint": "^9.39.5",
+    "eslint-config-next": "^16.5.3",
+    "prettier": "^3.10.3",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.77.0"
+  }
+}
