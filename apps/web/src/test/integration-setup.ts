@@ -1,12 +1,13 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 
 /**
  * Minimal zero-dependency .env loader for web integration tests.
- * Reads the root `.env` without overriding variables already supplied in the environment.
+ * Reads the root `.env` when present without overriding variables already supplied in the environment.
  */
 function loadRootEnv(): void {
   const envPath = path.resolve(import.meta.dirname, '../../../../.env');
+  if (!existsSync(envPath)) return;
   const content = readFileSync(envPath, 'utf8');
   for (const rawLine of content.split(/\r?\n/)) {
     const line = rawLine.trim();

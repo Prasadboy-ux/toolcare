@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -81,6 +82,7 @@ jobs:
 
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: apps/web
+      - run: pnpm db:seed
       - run: pnpm test:e2e
 
       # SEC-07: high-severity dependency findings block the build.
