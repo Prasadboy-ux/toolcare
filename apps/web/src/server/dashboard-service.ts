@@ -2,7 +2,11 @@ import { computeNextDueDate, todayInTimeZone, type EquipmentStatus } from '@tool
 import type { PrismaClient } from '@toolcare/db';
 import { getDb } from './db';
 import { getEnv } from './env';
-import { dateOnlyToIso, isoToDateOnly } from './equipment-service';
+import {
+  dateOnlyToIso,
+  deriveReadTimeEquipmentStatus,
+  isoToDateOnly,
+} from './equipment-service';
 
 /**
  * Dashboard & reporting service (DASHBOARD_DESIGN.md, AC-DSH-01..03, C-08).
@@ -10,10 +14,13 @@ import { dateOnlyToIso, isoToDateOnly } from './equipment-service';
  * count is zero, compliancePct is null (rendered as "n/a"), and lists are empty.
  */
 
+export type DistributionStatus = EquipmentStatus | 'RESTRICTED';
+
 export interface DashboardSummaryDto {
   readonly calibrationDueWindowDays: number;
   readonly totalEquipment: number;
   readonly availableCount: number;
+  readonly restrictedAvailableCount: number;
   readonly restrictedCount: number;
   readonly dueSoonCount: number;
   readonly overdueCount: number;
@@ -21,7 +28,7 @@ export interface DashboardSummaryDto {
   readonly outOfServiceCount: number;
   readonly calibrationRequiredCount: number;
   readonly compliancePct: number | null;
-  readonly statusDistribution: readonly { status: EquipmentStatus; count: number }[];
+  readonly statusDistribution: readonly { status: DistributionStatus; count: number }[];
   readonly upcomingDue: readonly {
     id: string;
     equipmentCode: string;
@@ -39,27 +46,6 @@ export interface DashboardSummaryDto {
     occurredAt: string;
   }[];
   readonly failedNotificationCount: number;
-}
-
-function effectiveStatus(
-  row: {
-    currentStatus: EquipmentStatus;
-    calibrationRequired: boolean;
-    nextDueDate: Date | null;
-    restrictedUse: boolean;
-  },
-  todayLocal: string,
-  dueCutoffIso: string,
-): EquipmentStatus {
-  if (row.currentStatus === 'OUT_OF_SERVICE' || row.currentStatus === 'UNDER_MAINTENANCE') {
-    return row.currentStatus;
-  }
-  if (row.calibrationRequired && row.nextDueDate) {
-    const dueIso = dateOnlyToIso(row.nextDueDate)!;
-    if (dueIso < todayLocal) return 'OVERDUE';
-    if (dueIso <= dueCutoffIso) return 'CALIBRATION_DUE';
-  }
-  return 'AVAILABLE';
 }
 
 export async function getDashboardSummary(
@@ -82,11 +68,13 @@ export async function getDashboardSummary(
       calibrationRequired: true,
       nextDueDate: true,
       restrictedUse: true,
+      restrictionText: true,
       department: { select: { name: true } },
     },
   });
 
   let availableCount = 0;
+  let restrictedAvailableCount = 0;
   let restrictedCount = 0;
   let dueSoonCount = 0;
   let overdueCount = 0;
@@ -106,21 +94,24 @@ export async function getDashboardSummary(
   }[] = [];
 
   for (const row of equipmentRows) {
-    const status = effectiveStatus(
+    const derived = deriveReadTimeEquipmentStatus(
       {
         currentStatus: row.currentStatus as EquipmentStatus,
         calibrationRequired: row.calibrationRequired,
         nextDueDate: row.nextDueDate,
         restrictedUse: row.restrictedUse,
+        restrictionText: row.restrictionText,
       },
+      dueWindowDays,
       todayLocal,
-      dueCutoffIso,
     );
+    const status = derived.status;
 
-    if (row.restrictedUse) restrictedCount++;
+    if (derived.restricted) restrictedCount++;
 
     if (status === 'AVAILABLE') {
-      if (!row.restrictedUse) availableCount++;
+      if (derived.restricted) restrictedAvailableCount++;
+      else availableCount++;
     } else if (status === 'CALIBRATION_DUE') {
       dueSoonCount++;
     } else if (status === 'OVERDUE') {
@@ -146,7 +137,7 @@ export async function getDashboardSummary(
             departmentName: row.department.name,
             nextDueDate: dueIso,
             status,
-            restrictedUse: row.restrictedUse,
+            restrictedUse: derived.restricted,
           });
         }
       }
@@ -170,7 +161,7 @@ export async function getDashboardSummary(
         },
     include: { actorUser: { select: { fullName: true } } },
     orderBy: { occurredAt: 'desc' },
-    take: 10,
+    take: 20,
   });
 
   const failedNotificationCount = options.includeAdminMetrics
@@ -181,6 +172,7 @@ export async function getDashboardSummary(
     calibrationDueWindowDays: dueWindowDays,
     totalEquipment: equipmentRows.length,
     availableCount,
+    restrictedAvailableCount,
     restrictedCount,
     dueSoonCount,
     overdueCount,
@@ -189,7 +181,8 @@ export async function getDashboardSummary(
     calibrationRequiredCount,
     compliancePct,
     statusDistribution: [
-      { status: 'AVAILABLE', count: availableCount + restrictedCount },
+      { status: 'AVAILABLE', count: availableCount },
+      { status: 'RESTRICTED', count: restrictedAvailableCount },
       { status: 'CALIBRATION_DUE', count: dueSoonCount },
       { status: 'OVERDUE', count: overdueCount },
       { status: 'UNDER_MAINTENANCE', count: underMaintenanceCount },
@@ -228,6 +221,7 @@ export async function getCalibrationTrends(
     where: {
       supersededBy: { is: null },
       performedOn: { gte: isoToDateOnly(startIso) },
+      equipment: { deletedAt: null },
     },
     select: { performedOn: true, result: true },
   });
@@ -254,6 +248,7 @@ export async function getDepartmentSummary(
     departmentName: string;
     total: number;
     available: number;
+    restricted: number;
     dueSoon: number;
     overdue: number;
     underMaintenance: number;
@@ -264,7 +259,6 @@ export async function getDepartmentSummary(
   const settings = await db.companySettings.findUnique({ where: { id: 1 } });
   const dueWindowDays = settings?.calibrationDueWindowDays ?? 14;
   const todayLocal = todayInTimeZone(now, getEnv().APP_TIME_ZONE);
-  const dueCutoffIso = computeNextDueDate(todayLocal, dueWindowDays);
 
   const departments = await db.department.findMany({
     where: { deletedAt: null },
@@ -276,6 +270,7 @@ export async function getDepartmentSummary(
           calibrationRequired: true,
           nextDueDate: true,
           restrictedUse: true,
+          restrictionText: true,
         },
       },
     },
@@ -284,6 +279,7 @@ export async function getDepartmentSummary(
 
   return departments.map((dept) => {
     let available = 0;
+    let restricted = 0;
     let dueSoon = 0;
     let overdue = 0;
     let underMaintenance = 0;
@@ -292,25 +288,33 @@ export async function getDepartmentSummary(
     let onTime = 0;
 
     for (const eq of dept.equipment) {
-      const status = effectiveStatus(
+      const derived = deriveReadTimeEquipmentStatus(
         {
           currentStatus: eq.currentStatus as EquipmentStatus,
           calibrationRequired: eq.calibrationRequired,
           nextDueDate: eq.nextDueDate,
           restrictedUse: eq.restrictedUse,
+          restrictionText: eq.restrictionText,
         },
+        dueWindowDays,
         todayLocal,
-        dueCutoffIso,
       );
-      if (status === 'AVAILABLE') available++;
-      else if (status === 'CALIBRATION_DUE') dueSoon++;
-      else if (status === 'OVERDUE') overdue++;
-      else if (status === 'UNDER_MAINTENANCE') underMaintenance++;
-      else outOfService++;
+      if (derived.restricted) restricted++;
+      if (derived.status === 'AVAILABLE') {
+        if (!derived.restricted) available++;
+      } else if (derived.status === 'CALIBRATION_DUE') {
+        dueSoon++;
+      } else if (derived.status === 'OVERDUE') {
+        overdue++;
+      } else if (derived.status === 'UNDER_MAINTENANCE') {
+        underMaintenance++;
+      } else {
+        outOfService++;
+      }
 
       if (eq.calibrationRequired) {
         calReq++;
-        if (status !== 'OVERDUE' && status !== 'OUT_OF_SERVICE') onTime++;
+        if (derived.status !== 'OVERDUE' && derived.status !== 'OUT_OF_SERVICE') onTime++;
       }
     }
 
@@ -319,6 +323,7 @@ export async function getDepartmentSummary(
       departmentName: dept.name,
       total: dept.equipment.length,
       available,
+      restricted,
       dueSoon,
       overdue,
       underMaintenance,

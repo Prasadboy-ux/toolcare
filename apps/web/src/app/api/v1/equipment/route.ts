@@ -15,6 +15,10 @@ const querySchema = z.object({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
+  sortBy: z
+    .enum(['equipmentCode', 'name', 'department', 'location', 'nextDueDate', 'currentStatus'])
+    .optional(),
+  sortDir: z.enum(['asc', 'desc']).optional(),
 });
 
 const createSchema = z.object({

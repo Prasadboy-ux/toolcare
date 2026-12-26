@@ -13,6 +13,7 @@ next-env.d.ts
 # generated
 packages/db/src/generated/
 packages/db/.seed-out/
+apps/web/AGENTS.md
 
 # environment and secrets (never commit)
 .env

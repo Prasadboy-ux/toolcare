@@ -36,21 +36,32 @@ interface EquipmentListClientProps {
   canCreate: boolean;
   canExport: boolean;
   initialSearch?: string;
+  initialStatus?: EquipmentStatus | '';
+  initialDepartmentId?: string;
+  initialLocationId?: string;
+  initialCategoryId?: string;
+  initialRestrictedOnly?: '' | 'true' | 'false';
 }
 
 export function EquipmentListClient({
   canCreate,
   canExport,
   initialSearch = '',
+  initialStatus = '',
+  initialDepartmentId = '',
+  initialLocationId = '',
+  initialCategoryId = '',
+  initialRestrictedOnly = '',
 }: EquipmentListClientProps) {
   const [rows, setRows] = useState<EquipmentItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState(initialSearch);
-  const [status, setStatus] = useState('');
-  const [departmentId, setDepartmentId] = useState('');
-  const [locationId, setLocationId] = useState('');
-  const [categoryId, setCategoryId] = useState('');
+  const [status, setStatus] = useState<string>(initialStatus);
+  const [departmentId, setDepartmentId] = useState(initialDepartmentId);
+  const [locationId, setLocationId] = useState(initialLocationId);
+  const [categoryId, setCategoryId] = useState(initialCategoryId);
+  const [restrictedOnly, setRestrictedOnly] = useState<'' | 'true' | 'false'>(initialRestrictedOnly);
   const [departments, setDepartments] = useState<Option[]>([]);
   const [locations, setLocations] = useState<Option[]>([]);
   const [categories, setCategories] = useState<Option[]>([]);
@@ -82,6 +93,7 @@ export function EquipmentListClient({
     if (departmentId) qs.set('departmentId', departmentId);
     if (locationId) qs.set('locationId', locationId);
     if (categoryId) qs.set('categoryId', categoryId);
+    if (restrictedOnly) qs.set('restrictedOnly', restrictedOnly);
 
     void apiRequest<{ data: EquipmentItem[]; meta: { total: number } }>(
       `/api/v1/equipment?${qs.toString()}`,
@@ -100,7 +112,7 @@ export function EquipmentListClient({
     return () => {
       cancelled = true;
     };
-  }, [page, search, status, departmentId, locationId, categoryId]);
+  }, [page, search, status, departmentId, locationId, categoryId, restrictedOnly]);
 
   const exportParams = new URLSearchParams();
   if (search.trim()) exportParams.set('search', search.trim());
@@ -108,6 +120,7 @@ export function EquipmentListClient({
   if (departmentId) exportParams.set('departmentId', departmentId);
   if (locationId) exportParams.set('locationId', locationId);
   if (categoryId) exportParams.set('categoryId', categoryId);
+  if (restrictedOnly) exportParams.set('restrictedOnly', restrictedOnly);
   const exportHref = `/api/v1/equipment/export.csv${exportParams.toString() ? `?${exportParams.toString()}` : ''}`;
 
   return (

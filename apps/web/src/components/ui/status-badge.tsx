@@ -69,14 +69,22 @@ export function StatusBadge({
   const meta = STATUS_META[status];
   const Icon = meta.icon;
   return (
-    <span
-      className={clsx(
-        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap',
-        meta.className,
-      )}
-    >
-      <Icon size={14} aria-hidden="true" className="shrink-0" />
-      <span>{meta.label}</span>
+    <span className="inline-flex flex-wrap items-center gap-1.5">
+      <span
+        className={clsx(
+          'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold whitespace-nowrap',
+          meta.className,
+        )}
+      >
+        <Icon size={14} aria-hidden="true" className="shrink-0" />
+        <span>{meta.label}</span>
+      </span>
+      {restricted ? (
+        <span className="bg-status-due-bg text-status-due inline-flex items-center gap-1 rounded-full px-2 py-1 text-xs font-semibold whitespace-nowrap">
+          <AlertTriangle size={12} aria-hidden="true" className="shrink-0" />
+          <span>Restricted</span>
+        </span>
+      ) : null}
     </span>
   );
 }

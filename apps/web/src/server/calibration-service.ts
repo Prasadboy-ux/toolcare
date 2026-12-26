@@ -11,7 +11,7 @@ import type { Prisma, PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
-import { dateOnlyToIso, isoToDateOnly } from './equipment-service';
+import { dateOnlyToIso, deriveReadTimeEquipmentStatus, isoToDateOnly } from './equipment-service';
 import type { AuditActor } from './master-data-service';
 import { AppError } from './route-guard';
 
@@ -557,12 +557,17 @@ export async function listDueCalibrations(db: PrismaClient = getDb()) {
     calibrationDueWindowDays: dueWindowDays,
     data: rows.map((row) => {
       const nextDue = dateOnlyToIso(row.nextDueDate)!;
-      const derived =
-        row.currentStatus === 'OUT_OF_SERVICE' || row.currentStatus === 'UNDER_MAINTENANCE'
-          ? row.currentStatus
-          : nextDue < todayLocal
-            ? 'OVERDUE'
-            : 'CALIBRATION_DUE';
+      const derived = deriveReadTimeEquipmentStatus(
+        {
+          currentStatus: row.currentStatus as EquipmentStatus,
+          calibrationRequired: row.calibrationRequired,
+          nextDueDate: row.nextDueDate,
+          restrictedUse: row.restrictedUse,
+          restrictionText: row.restrictionText,
+        },
+        dueWindowDays,
+        todayLocal,
+      );
       return {
         id: row.id,
         equipmentCode: row.equipmentCode,
@@ -570,8 +575,8 @@ export async function listDueCalibrations(db: PrismaClient = getDb()) {
         departmentName: row.department.name,
         locationName: row.location.name,
         nextDueDate: nextDue,
-        currentStatus: derived,
-        restrictedUse: row.restrictedUse,
+        currentStatus: derived.status,
+        restrictedUse: derived.restricted,
       };
     }),
   };

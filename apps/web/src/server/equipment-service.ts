@@ -1,4 +1,5 @@
 import {
+  computeNextDueDate,
   deriveEquipmentStatus,
   todayInTimeZone,
   newUuidV7,
@@ -65,6 +66,44 @@ export function isoToDateOnly(value: string): Date {
   return new Date(`${value}T00:00:00.000Z`);
 }
 
+/**
+ * Shared read-time status derivation helper (C-09).
+ * Delegates strictly to the single pure domain function `deriveEquipmentStatus()` so the
+ * equipment register, dashboard KPIs, department summaries, and due schedule never drift.
+ */
+export function deriveReadTimeEquipmentStatus(
+  row: {
+    currentStatus: EquipmentStatus;
+    calibrationRequired: boolean;
+    nextDueDate: Date | null;
+    restrictedUse: boolean;
+    restrictionText?: string | null;
+  },
+  dueWindowDays: number,
+  todayLocal: string,
+): { status: EquipmentStatus; restricted: boolean; restrictionText: string | null } {
+  if (row.currentStatus === 'OUT_OF_SERVICE' || row.currentStatus === 'UNDER_MAINTENANCE') {
+    return {
+      status: row.currentStatus,
+      restricted: row.restrictedUse,
+      restrictionText: row.restrictionText ?? null,
+    };
+  }
+  return deriveEquipmentStatus({
+    calibrationRequired: row.calibrationRequired,
+    nextDueDate: dateOnlyToIso(row.nextDueDate),
+    todayLocal,
+    calibrationDueWindowDays: dueWindowDays,
+    hasOpenFailInvestigation: false,
+    hasOpenCorrectiveMaintenance: false,
+    latestCalibrationResult: row.restrictedUse ? 'CONDITIONAL_RESTRICTED_USE' : null,
+    latestCalibrationRestrictionText: row.restrictionText ?? null,
+    latestCalibrationHasDecision: false,
+    latestDecision: null,
+    latestDecisionRestrictionText: null,
+  });
+}
+
 function toEquipmentDto(
   row: EquipmentWithRelations,
   dueWindowDays: number,
@@ -72,26 +111,17 @@ function toEquipmentDto(
 ): EquipmentDto {
   const nextDue = dateOnlyToIso(row.nextDueDate);
   // Read-time derivation (C-09) ensures due/overdue transitions never wait for the daily job.
-  const derived =
-    row.currentStatus === 'OUT_OF_SERVICE' || row.currentStatus === 'UNDER_MAINTENANCE'
-      ? {
-          status: row.currentStatus as EquipmentStatus,
-          restricted: row.restrictedUse,
-          restrictionText: row.restrictionText,
-        }
-      : deriveEquipmentStatus({
-          calibrationRequired: row.calibrationRequired,
-          nextDueDate: nextDue,
-          todayLocal,
-          calibrationDueWindowDays: dueWindowDays,
-          hasOpenFailInvestigation: false,
-          hasOpenCorrectiveMaintenance: false,
-          latestCalibrationResult: row.restrictedUse ? 'CONDITIONAL_RESTRICTED_USE' : null,
-          latestCalibrationRestrictionText: row.restrictionText,
-          latestCalibrationHasDecision: false,
-          latestDecision: null,
-          latestDecisionRestrictionText: null,
-        });
+  const derived = deriveReadTimeEquipmentStatus(
+    {
+      currentStatus: row.currentStatus as EquipmentStatus,
+      calibrationRequired: row.calibrationRequired,
+      nextDueDate: row.nextDueDate,
+      restrictedUse: row.restrictedUse,
+      restrictionText: row.restrictionText,
+    },
+    dueWindowDays,
+    todayLocal,
+  );
 
   return {
     id: row.id,
@@ -127,6 +157,9 @@ async function getDueWindowDays(db: PrismaClient | Prisma.TransactionClient): Pr
   return settings?.calibrationDueWindowDays ?? 14;
 }
 
+export type EquipmentSortField =
+  'equipmentCode' | 'name' | 'department' | 'location' | 'nextDueDate' | 'currentStatus';
+
 export async function listEquipment(
   params: {
     page: number;
@@ -137,37 +170,92 @@ export async function listEquipment(
     locationId?: string;
     categoryId?: string;
     restrictedOnly?: boolean;
+    sortBy?: EquipmentSortField;
+    sortDir?: 'asc' | 'desc';
   },
   db: PrismaClient = getDb(),
 ): Promise<{ data: EquipmentDto[]; total: number; calibrationDueWindowDays: number }> {
   const dueWindowDays = await getDueWindowDays(db);
   const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
+  const todayDate = isoToDateOnly(todayLocal);
+  const dueCutoffDate = isoToDateOnly(computeNextDueDate(todayLocal, dueWindowDays));
+
+  const statusFilter: Prisma.EquipmentWhereInput[] = [];
+  if (params.status === 'OUT_OF_SERVICE' || params.status === 'UNDER_MAINTENANCE') {
+    statusFilter.push({ currentStatus: params.status });
+  } else if (params.status === 'OVERDUE') {
+    statusFilter.push({
+      currentStatus: { notIn: ['OUT_OF_SERVICE', 'UNDER_MAINTENANCE'] },
+      calibrationRequired: true,
+      nextDueDate: { not: null, lt: todayDate },
+    });
+  } else if (params.status === 'CALIBRATION_DUE') {
+    statusFilter.push({
+      currentStatus: { notIn: ['OUT_OF_SERVICE', 'UNDER_MAINTENANCE'] },
+      calibrationRequired: true,
+      nextDueDate: { not: null, gte: todayDate, lte: dueCutoffDate },
+    });
+  } else if (params.status === 'AVAILABLE') {
+    statusFilter.push({
+      currentStatus: { notIn: ['OUT_OF_SERVICE', 'UNDER_MAINTENANCE'] },
+      OR: [
+        { calibrationRequired: false },
+        { nextDueDate: null },
+        { nextDueDate: { gt: dueCutoffDate } },
+      ],
+    });
+  }
+
+  const andClauses: Prisma.EquipmentWhereInput[] = [...statusFilter];
+  if (params.restrictedOnly === true) {
+    andClauses.push({ restrictedUse: true });
+  } else if (params.restrictedOnly === false) {
+    andClauses.push({ restrictedUse: false });
+  }
+  if (params.search) {
+    andClauses.push({
+      OR: [
+        { equipmentCode: { contains: params.search, mode: 'insensitive' } },
+        { name: { contains: params.search, mode: 'insensitive' } },
+        { manufacturer: { contains: params.search, mode: 'insensitive' } },
+        { model: { contains: params.search, mode: 'insensitive' } },
+        { serialNumber: { contains: params.search, mode: 'insensitive' } },
+      ],
+    });
+  }
 
   const where: Prisma.EquipmentWhereInput = {
     deletedAt: null,
-    ...(params.status ? { currentStatus: params.status } : {}),
     ...(params.departmentId ? { departmentId: params.departmentId } : {}),
     ...(params.locationId ? { locationId: params.locationId } : {}),
     ...(params.categoryId ? { categoryId: params.categoryId } : {}),
-    ...(params.restrictedOnly ? { restrictedUse: true } : {}),
-    ...(params.search
-      ? {
-          OR: [
-            { equipmentCode: { contains: params.search, mode: 'insensitive' } },
-            { name: { contains: params.search, mode: 'insensitive' } },
-            { manufacturer: { contains: params.search, mode: 'insensitive' } },
-            { model: { contains: params.search, mode: 'insensitive' } },
-            { serialNumber: { contains: params.search, mode: 'insensitive' } },
-          ],
-        }
-      : {}),
+    ...(andClauses.length > 0 ? { AND: andClauses } : {}),
   };
+
+  const dir = params.sortDir === 'desc' ? 'desc' : 'asc';
+  const orderBy: Prisma.EquipmentOrderByWithRelationInput[] = (() => {
+    switch (params.sortBy) {
+      case 'name':
+        return [{ name: dir }, { equipmentCode: 'asc' }];
+      case 'department':
+        return [{ department: { name: dir } }, { equipmentCode: 'asc' }];
+      case 'location':
+        return [{ location: { name: dir } }, { equipmentCode: 'asc' }];
+      case 'nextDueDate':
+        return [{ nextDueDate: { sort: dir, nulls: 'last' } }, { equipmentCode: 'asc' }];
+      case 'currentStatus':
+        return [{ currentStatus: dir }, { equipmentCode: 'asc' }];
+      case 'equipmentCode':
+      default:
+        return [{ equipmentCode: dir }];
+    }
+  })();
 
   const [rows, total] = await Promise.all([
     db.equipment.findMany({
       where,
       include: EQUIPMENT_INCLUDE,
-      orderBy: [{ equipmentCode: 'asc' }],
+      orderBy,
       skip: (params.page - 1) * params.pageSize,
       take: params.pageSize,
     }),

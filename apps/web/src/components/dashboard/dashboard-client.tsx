@@ -16,7 +16,7 @@ import { useState } from 'react';
 import { formatCalendarDate, formatDate, type EquipmentStatus } from '@toolcare/domain';
 import { EmptyState } from '@/components/ui/empty-state';
 import { StatusBadge } from '@/components/ui/status-badge';
-import type { DashboardSummaryDto } from '@/server/dashboard-service';
+import type { DashboardSummaryDto, DistributionStatus } from '@/server/dashboard-service';
 
 interface TrendPoint {
   month: string;
@@ -32,16 +32,18 @@ interface DashboardClientProps {
   showAdminBanner: boolean;
 }
 
-const STATUS_COLORS: Readonly<Record<EquipmentStatus, string>> = {
-  AVAILABLE: '#15803d',
-  CALIBRATION_DUE: '#b45309',
-  OVERDUE: '#b91c1c',
-  UNDER_MAINTENANCE: '#4169f5',
-  OUT_OF_SERVICE: '#7f1d1d',
+const STATUS_COLORS: Readonly<Record<DistributionStatus, string>> = {
+  AVAILABLE: '#0f7b4b',
+  RESTRICTED: '#d97706',
+  CALIBRATION_DUE: '#8a5a00',
+  OVERDUE: '#b42318',
+  UNDER_MAINTENANCE: '#3b4a6b',
+  OUT_OF_SERVICE: '#7a1f1f',
 };
 
-const STATUS_LABELS: Readonly<Record<EquipmentStatus, string>> = {
+const STATUS_LABELS: Readonly<Record<DistributionStatus, string>> = {
   AVAILABLE: 'Available',
+  RESTRICTED: 'Restricted use',
   CALIBRATION_DUE: 'Calibration due',
   OVERDUE: 'Overdue',
   UNDER_MAINTENANCE: 'Under maintenance',
