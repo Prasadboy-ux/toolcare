@@ -66,6 +66,42 @@ async function main(): Promise<void> {
       });
     }
 
+    const demoLocations = [
+      {
+        code: 'DEMO-LAB-1',
+        name: 'Metrology Lab 1 (Demo)',
+        description: 'Temperature-controlled lab',
+      },
+      { code: 'DEMO-FLOOR-A', name: 'Production Floor A (Demo)', description: 'Machining bay A' },
+    ];
+    for (const loc of demoLocations) {
+      await db.location.upsert({
+        where: { code: loc.code },
+        update: {},
+        create: { id: newUuidV7(), ...loc },
+      });
+    }
+
+    const demoCategories = [
+      {
+        code: 'DEMO-CALIPER',
+        name: 'Calipers (Demo)',
+        description: 'Digital and vernier calipers',
+      },
+      {
+        code: 'DEMO-MICRO',
+        name: 'Micrometers (Demo)',
+        description: 'Outside and depth micrometers',
+      },
+    ];
+    for (const cat of demoCategories) {
+      await db.equipmentCategory.upsert({
+        where: { code: cat.code },
+        update: {},
+        create: { id: newUuidV7(), ...cat },
+      });
+    }
+
     const seedPassword = process.env.DEV_SEED_PASSWORD ?? 'Demo-ToolCare-Pass-2026!';
     const passwordHash = await hash(seedPassword, {
       memoryCost: 19_456,
