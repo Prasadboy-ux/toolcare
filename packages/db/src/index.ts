@@ -12,4 +12,5 @@ export function createPrismaClient(connectionString: string): PrismaClient {
 }
 
 export { PrismaClient };
-export type { Prisma } from './generated/prisma/client';
+export { seedRbacAndSettings } from './seed-core';
+export type { Prisma, UserStatus, SessionState } from './generated/prisma/client';

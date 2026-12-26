@@ -12,6 +12,7 @@ export default defineConfig([
     '.local/**',
     'assets/**',
     'packages/db/src/generated/**',
+    'packages/db/.seed-out/**',
     'apps/web/next-env.d.ts',
   ]),
   js.configs.recommended,
