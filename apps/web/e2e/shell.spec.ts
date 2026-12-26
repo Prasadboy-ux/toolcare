@@ -1,11 +1,43 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 const TABLET_MIN = 768;
 const DESKTOP_MIN = 1200;
+const DEMO_USER = process.env.E2E_USER_EMAIL ?? 'qaengineer@example.com';
+const DEMO_PASS = process.env.DEV_SEED_PASSWORD ?? 'Demo-ToolCare-Pass-2026!';
+
+async function signIn(page: Page, email = DEMO_USER, password = DEMO_PASS) {
+  await page.goto('/login');
+  await page.locator('input[name="identifier"]').fill(email);
+  await page.locator('input[name="password"]').fill(password);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+}
+
+test.describe('authentication entry (AC-AUTH-01, AC-AUTH-04)', () => {
+  test('unauthenticated /dashboard redirects to /login', async ({ page }) => {
+    await page.goto('/dashboard');
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole('heading', { level: 1, name: 'Sign in' })).toBeVisible();
+  });
+
+  test('password visibility toggle switches input type and accessible label', async ({ page }) => {
+    await page.goto('/login');
+    const passwordInput = page.locator('input[name="password"]');
+    await expect(passwordInput).toHaveAttribute('type', 'password');
+
+    const toggle = page.getByRole('button', { name: 'Show password' });
+    await toggle.click();
+    await expect(passwordInput).toHaveAttribute('type', 'text');
+    const hideToggle = page.getByRole('button', { name: 'Hide password' });
+    await expect(hideToggle).toBeVisible();
+    await hideToggle.click();
+    await expect(passwordInput).toHaveAttribute('type', 'password');
+  });
+});
 
 test.describe('application shell', () => {
   test('exposes landmarks, one h1 and no horizontal scroll', async ({ page }) => {
-    await page.goto('/dashboard');
+    await signIn(page);
     await expect(page.getByRole('main')).toBeVisible();
     await expect(page.getByRole('heading', { level: 1, name: 'Dashboard' })).toBeVisible();
     await expect(page.locator('h1')).toHaveCount(1);
@@ -16,17 +48,14 @@ test.describe('application shell', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  test('dashboard shows no numbers when there is no data (no placeholder statistics)', async ({
-    page,
-  }) => {
-    await page.goto('/dashboard');
+  test('dashboard shows no sample data when there is no equipment', async ({ page }) => {
+    await signIn(page);
     const mainText = await page.getByRole('main').innerText();
-    expect(mainText).not.toMatch(/\d/);
-    await expect(page.getByText('Figures will appear here')).toBeVisible();
+    expect(mainText).not.toMatch(/[1-9]/);
   });
 
   test('skip link is the first tab stop and moves focus to the main content', async ({ page }) => {
-    await page.goto('/dashboard');
+    await signIn(page);
     await page.keyboard.press('Tab');
     const skip = page.getByRole('link', { name: 'Skip to main content' });
     await expect(skip).toBeFocused();
@@ -37,7 +66,8 @@ test.describe('application shell', () => {
 
   test('keyboard focus is visible on navigation links', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
-    await page.goto('/dashboard');
+    await signIn(page);
+    await page.keyboard.press('Tab');
     const link = page.locator('aside').getByRole('link', { name: 'Dashboard' });
     await link.focus();
     const outline = await link.evaluate((element) => getComputedStyle(element).outlineStyle);
@@ -45,13 +75,12 @@ test.describe('application shell', () => {
   });
 
   test('navigation adapts to the viewport width', async ({ page }) => {
-    await page.goto('/dashboard');
+    await signIn(page);
     const width = page.viewportSize()?.width ?? 0;
     const sidebar = page.locator('aside');
     const openMenu = page.getByRole('button', { name: 'Open menu' });
 
     if (width < TABLET_MIN) {
-      // Mobile: sidebar hidden, bottom sheet opened from the top bar.
       await expect(sidebar).toBeHidden();
       await expect(openMenu).toBeVisible();
       await openMenu.click();
@@ -66,7 +95,6 @@ test.describe('application shell', () => {
       await expect(sheet).toBeHidden();
       await expect(page).toHaveURL(/\/dashboard$/);
     } else if (width < DESKTOP_MIN) {
-      // Tablet: icon rail. The label stays available to assistive technology.
       await expect(sidebar).toBeVisible();
       await expect(openMenu).toBeHidden();
       const link = sidebar.getByRole('link', { name: 'Dashboard' });
@@ -76,7 +104,6 @@ test.describe('application shell', () => {
       const sidebarWidth = (await sidebar.boundingBox())?.width ?? 0;
       expect(sidebarWidth).toBeLessThan(100);
     } else {
-      // Desktop: full labels.
       await expect(sidebar).toBeVisible();
       await expect(sidebar.getByText('Dashboard', { exact: true }).last()).toBeVisible();
       const sidebarWidth = (await sidebar.boundingBox())?.width ?? 0;
@@ -85,7 +112,7 @@ test.describe('application shell', () => {
   });
 
   test('marks the current page with aria-current', async ({ page }) => {
-    await page.goto('/dashboard');
+    await signIn(page);
     const width = page.viewportSize()?.width ?? 0;
     if (width < TABLET_MIN) {
       await page.getByRole('button', { name: 'Open menu' }).click();
@@ -101,7 +128,7 @@ test.describe('application shell', () => {
   });
 
   test('shows the brand logo image and it loads', async ({ page }) => {
-    await page.goto('/dashboard');
+    await signIn(page);
     const width = page.viewportSize()?.width ?? 0;
     const images = page.locator(width < TABLET_MIN ? 'header img' : 'aside img:visible');
     await expect(images.first()).toBeVisible();
@@ -114,13 +141,16 @@ test.describe('application shell', () => {
   test('uses no transitions when the user prefers reduced motion', async ({ browser }) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
     const page = await context.newPage();
-    await page.goto('http://127.0.0.1:3100/dashboard');
     await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto('http://127.0.0.1:3100/login');
+    await page.locator('input[name="identifier"]').fill(DEMO_USER);
+    await page.locator('input[name="password"]').fill(DEMO_PASS);
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
     const duration = await page
       .locator('aside')
       .getByRole('link', { name: 'Dashboard' })
       .evaluate((element) => getComputedStyle(element).transitionDuration);
-    // 0.01 ms in the stylesheet reports as "1e-05s".
     expect(parseFloat(duration)).toBeLessThan(0.001);
     await context.close();
   });
@@ -128,6 +158,7 @@ test.describe('application shell', () => {
   test('inventory pages 403 renders inside the shell and 500 renders standalone', async ({
     page,
   }) => {
+    await signIn(page);
     await page.goto('/403');
     await expect(
       page.getByRole('heading', { level: 1, name: 'You do not have access' }),

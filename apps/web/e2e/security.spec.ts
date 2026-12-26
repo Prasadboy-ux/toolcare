@@ -23,6 +23,7 @@ const REGISTRATION_CANDIDATES = [
   '/api/v1/auth/register',
   '/api/v1/auth/signup',
   '/api/v1/users/register',
+  '/api/v1/users/create',
   '/api/v1/users',
 ];
 
@@ -39,7 +40,7 @@ test.describe('no public registration (AC-AUTH-10)', () => {
 
 test.describe('security headers (SEC-02)', () => {
   test('pages send CSP with a nonce, framing and sniffing protections', async ({ request }) => {
-    const response = await request.get('/dashboard');
+    const response = await request.get('/login');
     const headers = response.headers();
     const csp = headers['content-security-policy'] ?? '';
     expect(csp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
@@ -52,10 +53,10 @@ test.describe('security headers (SEC-02)', () => {
   });
 
   test('every response carries a fresh server-assigned request ID', async ({ request }) => {
-    const first = await request.get('/dashboard', {
+    const first = await request.get('/login', {
       headers: { 'x-request-id': 'attacker-controlled' },
     });
-    const second = await request.get('/dashboard');
+    const second = await request.get('/login');
     const firstId = first.headers()['x-request-id'] ?? '';
     const secondId = second.headers()['x-request-id'] ?? '';
     expect(firstId).toMatch(/^[0-9a-f-]{36}$/);
