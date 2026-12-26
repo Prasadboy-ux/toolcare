@@ -1,0 +1,98 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens from UI_UX_GUIDELINES.md section 2 (brand and status colours), section 3
+ * (Inter, 12/14/16/18/20/24/30 px scale = Tailwind's xs..3xl) and section 4 (4 px grid = Tailwind's
+ * default spacing; cards 12 px radius).
+ */
+@theme {
+  --font-sans:
+    'Inter Variable', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
+    Arial, sans-serif;
+
+  /* Brand */
+  --color-navy: #172033;
+  --color-royal: #4169f5;
+  --color-cyan: #00bfea;
+  --color-bg: #f5f7fa;
+  --color-border: #e8ecf2;
+
+  /* Derived neutrals and accessible variants (see IMPLEMENTATION_NOTES.md, C-16).
+     The brand palette alone does not reach WCAG AA for small text on the grey page background
+     or for input borders, so these are darker values of the same hues. */
+  --color-muted: #4b5568; /* secondary text: 7.5:1 on white */
+  --color-royal-strong: #2d4fd6; /* links and hover: 6.1:1 on --color-bg */
+  --color-input: #7b879c; /* input and control borders: 3.6:1 on white (WCAG 1.4.11) */
+
+  /* Status colours: always paired with an icon and a text label, never colour alone. */
+  --color-status-available: #0f7b4b;
+  --color-status-available-bg: #e6f6ee;
+  --color-status-due: #8a5a00;
+  --color-status-due-bg: #fff4db;
+  --color-status-overdue: #b42318;
+  --color-status-overdue-bg: #fdecea;
+  --color-status-maintenance: #3b4a6b;
+  --color-status-maintenance-bg: #e9edf5;
+  --color-status-out: #7a1f1f;
+  --color-status-out-bg: #f6e3e3;
+
+  /* DESIGN_SPECIFICATION section 2: desktop starts at 1200 px. */
+  --breakpoint-xl: 75rem;
+
+  --radius-card: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(23 32 51 / 0.06);
+}
+
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-border);
+  }
+
+  html {
+    font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--color-bg);
+    color: var(--color-navy);
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  h1,
+  h2,
+  h3 {
+    line-height: 1.25;
+  }
+
+  /* Visible focus ring in royal blue (UI_UX_GUIDELINES section 9). */
+  :focus-visible {
+    outline: 2px solid var(--color-royal);
+    outline-offset: 2px;
+    border-radius: 0.25rem;
+  }
+
+  /* Programmatic focus targets (skip link destination) should not draw a ring. */
+  [tabindex='-1']:focus {
+    outline: none;
+  }
+}
+
+/* Subtle motion only: 150 to 200 ms ease-out, and none when the user asks for less. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+dialog.sheet::backdrop {
+  background: rgb(23 32 51 / 0.5);
+}
