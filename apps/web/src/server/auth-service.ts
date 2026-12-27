@@ -12,14 +12,15 @@ import { getDb } from './db';
 import { getEnv } from './env';
 import { getLogger } from './logger';
 import { renderEmailTemplate, sendEmail } from './mailer';
-import { PASSWORD_RESET_ACCOUNT_LIMIT, PASSWORD_RESET_WINDOW_MINUTES } from './rate-limit';
-import { AppError } from './route-guard';
 import {
-  createSession,
-  markSessionReauthenticated,
-  revokeAllUserSessions,
-  revokeSession,
-} from './session';
+  PASSWORD_RESET_ACCOUNT_LIMIT,
+  PASSWORD_RESET_WINDOW_MINUTES,
+  REAUTH_USER_ATTEMPT_LIMIT,
+  REAUTH_WINDOW_MS,
+  checkSlidingWindowLimit,
+} from './rate-limit';
+import { AppError } from './route-guard';
+import { createSession, revokeAllUserSessions, revokeSession, rotateSession } from './session';
 
 /**
  * Authentication workflows (AUTHENTICATION_AUTHORIZATION.md §1.2–§1.7, C-06, C-13, D-02, D-03).
@@ -59,7 +60,7 @@ export async function loginWithCredentials(
       state: SessionState;
       role: RoleName;
     }
-  | { ok: false; code: 'INVALID_CREDENTIALS' }
+  | { ok: false; code: 'INVALID_CREDENTIALS' | 'RATE_LIMITED' }
 > {
   const db = options.db ?? getDb();
   const now = options.now ?? new Date();
@@ -82,18 +83,21 @@ export async function loginWithCredentials(
         ...tpl,
       });
     }
-    return { ok: false, code: 'INVALID_CREDENTIALS' };
+    return {
+      ok: false,
+      code: result.reason === 'RATE_LIMITED' ? 'RATE_LIMITED' : 'INVALID_CREDENTIALS',
+    };
   }
 
   const role = result.user.roleName as RoleName;
   // Determine session state (C-13, D-03):
   // - If user has MFA enabled -> MFA_PENDING
-  // - Else if mandatory-MFA role (SUPER_ADMIN / ADMIN) -> MFA_ENROLL_REQUIRED
+  // - Else if mandatory-MFA role (SUPER_ADMIN / ADMIN) OR admin-enforced MFA -> MFA_ENROLL_REQUIRED
   // - Else -> ACTIVE
   let state: SessionState = 'ACTIVE';
   if (result.user.mfaEnabled) {
     state = 'MFA_PENDING';
-  } else if (isMandatoryMfaRole(role)) {
+  } else if (isMandatoryMfaRole(role) || result.user.mfaEnforcedByAdmin) {
     state = 'MFA_ENROLL_REQUIRED';
   }
 
@@ -437,6 +441,18 @@ export async function reauthenticateSession(
 ): Promise<void> {
   const db = options.db ?? getDb();
   const now = options.now ?? new Date();
+
+  if (
+    !checkSlidingWindowLimit(
+      `reauth:${input.userId}`,
+      REAUTH_USER_ATTEMPT_LIMIT,
+      REAUTH_WINDOW_MS,
+      now.getTime(),
+    )
+  ) {
+    throw new AppError('RATE_LIMITED');
+  }
+
   const user = await db.user.findUnique({ where: { id: input.userId } });
   if (!user || !user.passwordHash || user.status !== 'ACTIVE' || user.deletedAt !== null) {
     throw new AppError('INVALID_CREDENTIALS');
@@ -455,8 +471,11 @@ export async function reauthenticateSession(
     });
     throw new AppError('INVALID_CREDENTIALS');
   }
-  await markSessionReauthenticated(db, input.sessionId, now);
   await db.$transaction(async (tx) => {
+    await tx.session.update({
+      where: { id: input.sessionId },
+      data: { reauthenticatedAt: now, lastSeenAt: now },
+    });
     await writeAuditLog(tx, {
       actorUserId: input.userId,
       action: 'REAUTH_SUCCESS',
@@ -474,11 +493,12 @@ export async function changeOwnPassword(
     sessionId: string;
     currentPassword: string;
     newPassword: string;
+    userAgent?: string | null;
     ipAddress: string | null;
     requestId: string;
   },
   options: { db?: PrismaClient; now?: Date } = {},
-): Promise<void> {
+): Promise<{ sessionId: string; rawToken: string; maxAgeSeconds: number }> {
   const db = options.db ?? getDb();
   const now = options.now ?? new Date();
   const policy = checkPasswordPolicy(input.newPassword);
@@ -492,13 +512,30 @@ export async function changeOwnPassword(
   }
   await assertNotReusedPassword(db, input.userId, input.newPassword);
   const passwordHash = await hashPassword(input.newPassword);
-  await db.$transaction(async (tx) => {
+  return db.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: input.userId },
       data: { passwordHash },
     });
     await tx.passwordHistory.create({
       data: { id: newUuidV7(now.getTime()), userId: input.userId, passwordHash, createdAt: now },
+    });
+    // Rotate current session and revoke all other active sessions on credential change.
+    const rotated = await rotateSession(tx, input.sessionId, {
+      userId: input.userId,
+      state: 'ACTIVE',
+      ipAddress: input.ipAddress,
+      userAgent: input.userAgent ?? null,
+      now,
+      reauthenticatedAt: now,
+    });
+    const revokedOthers = await tx.session.updateMany({
+      where: {
+        userId: input.userId,
+        id: { not: rotated.sessionId },
+        revokedAt: null,
+      },
+      data: { revokedAt: now },
     });
     await writeAuditLog(tx, {
       actorUserId: input.userId,
@@ -507,7 +544,12 @@ export async function changeOwnPassword(
       entityId: input.userId,
       ipAddress: input.ipAddress,
       requestId: input.requestId,
-      summary: { source: 'SELF_PROFILE' },
+      summary: { source: 'SELF_PROFILE', revokedOtherSessions: revokedOthers.count },
     });
+    return {
+      sessionId: rotated.sessionId,
+      rawToken: rotated.rawToken,
+      maxAgeSeconds: rotated.maxAgeSeconds,
+    };
   });
 }

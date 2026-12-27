@@ -174,6 +174,10 @@ export function buildRequest(
     if (options.includeCsrf !== false && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
       headers.set(CSRF_HEADER_NAME, options.actor.csrfToken);
     }
+  } else if (options.includeCsrf !== false && ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const publicCsrf = randomOpaqueToken(24);
+    headers.set('cookie', `${CSRF_COOKIE_NAME}=${encodeURIComponent(publicCsrf)}`);
+    headers.set(CSRF_HEADER_NAME, publicCsrf);
   }
 
   let body: BodyInit | undefined;
@@ -214,6 +218,8 @@ const FORBIDDEN_SECRET_KEYS = new Set([
   'password_hash',
   'mfasecretencrypted',
   'mfa_secret_encrypted',
+  'mfapendingsecretencrypted',
+  'mfa_pending_secret_encrypted',
   'tokenhash',
   'token_hash',
   'codehash',

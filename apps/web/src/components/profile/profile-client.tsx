@@ -31,7 +31,7 @@ export function ProfileClient({ user }: ProfileClientProps) {
   const [qrData, setQrData] = useState<{ qrCodeDataUrl: string; manualKey: string } | null>(null);
   const [totpCode, setTotpCode] = useState('');
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
-  const [reauthOpen, setReauthOpen] = useState(false);
+  const [reauthAction, setReauthAction] = useState<'disable' | 'enable' | null>(null);
 
   async function handleChangePassword(event: React.FormEvent) {
     event.preventDefault();
@@ -62,10 +62,15 @@ export function ProfileClient({ user }: ProfileClientProps) {
       { method: 'POST' },
     );
     if (!res.ok) {
+      if (res.error.code === 'REAUTH_REQUIRED') {
+        setReauthAction('enable');
+        return;
+      }
       setMfaError('Could not start MFA enrollment.');
       return;
     }
     setQrData(res.data);
+    setReauthAction(null);
   }
 
   async function handleConfirmMfa(event: React.FormEvent) {
@@ -90,14 +95,14 @@ export function ProfileClient({ user }: ProfileClientProps) {
     const res = await apiRequest('/api/v1/auth/mfa/disable', { method: 'POST' });
     if (!res.ok) {
       if (res.error.code === 'REAUTH_REQUIRED') {
-        setReauthOpen(true);
+        setReauthAction('disable');
         return;
       }
       setMfaError(res.error.message);
       return;
     }
     setMfaEnabled(false);
-    setReauthOpen(false);
+    setReauthAction(null);
   }
 
   async function handleLogoutAll() {
@@ -276,10 +281,14 @@ export function ProfileClient({ user }: ProfileClientProps) {
       </section>
 
       <ReauthDialog
-        open={reauthOpen}
-        actionLabel="disable two-factor authentication"
-        onVerified={handleDisableMfa}
-        onCancel={() => setReauthOpen(false)}
+        open={reauthAction !== null}
+        actionLabel={
+          reauthAction === 'enable'
+            ? 'set up two-factor authentication'
+            : 'disable two-factor authentication'
+        }
+        onVerified={reauthAction === 'enable' ? handleStartMfa : handleDisableMfa}
+        onCancel={() => setReauthAction(null)}
       />
     </div>
   );

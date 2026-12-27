@@ -94,6 +94,81 @@ export async function listAuditLogs(
   };
 }
 
+export interface UserActivityResult {
+  readonly data: AuditLogDto[];
+  readonly loginAttempts: {
+    readonly id: string;
+    readonly usernameOrEmail: string;
+    readonly ipAddress: string | null;
+    readonly succeeded: boolean;
+    readonly attemptedAt: string;
+  }[];
+}
+
+/** Queries a target user's audit trail + login attempts and records `USER_ACTIVITY_VIEWED`. */
+export async function listUserActivity(
+  actor: AuditActor,
+  targetUserId: string,
+  db: PrismaClient = getDb(),
+): Promise<UserActivityResult | null> {
+  const target = await db.user.findUnique({
+    where: { id: targetUserId },
+    select: { id: true, email: true, username: true },
+  });
+  if (!target) return null;
+
+  const [rows, loginAttempts] = await Promise.all([
+    db.auditLog.findMany({
+      where: {
+        OR: [{ actorUserId: targetUserId }, { entityType: 'user', entityId: targetUserId }],
+      },
+      include: { actorUser: { select: { fullName: true } } },
+      orderBy: { occurredAt: 'desc' },
+      take: 50,
+    }),
+    db.loginAttempt.findMany({
+      where: {
+        usernameOrEmail: { in: [target.email.toLowerCase(), target.username.toLowerCase()] },
+      },
+      orderBy: { attemptedAt: 'desc' },
+      take: 25,
+    }),
+  ]);
+
+  await db.$transaction(async (tx) => {
+    await writeAuditLog(tx, {
+      actorUserId: actor.id,
+      action: 'USER_ACTIVITY_VIEWED',
+      entityType: 'user',
+      entityId: targetUserId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+    });
+  });
+
+  return {
+    data: rows.map((r) => ({
+      id: r.id.toString(),
+      occurredAt: r.occurredAt.toISOString(),
+      actorUserId: r.actorUserId,
+      actorName: r.actorUser?.fullName ?? null,
+      action: r.action,
+      entityType: r.entityType,
+      entityId: r.entityId,
+      ipAddress: r.ipAddress,
+      summary: r.summary,
+      requestId: r.requestId,
+    })),
+    loginAttempts: loginAttempts.map((a) => ({
+      id: a.id.toString(),
+      usernameOrEmail: a.usernameOrEmail,
+      ipAddress: a.ipAddress,
+      succeeded: a.succeeded,
+      attemptedAt: a.attemptedAt.toISOString(),
+    })),
+  };
+}
+
 export async function listAuditLogsForExport(
   actor: AuditActor,
   query: Omit<AuditLogQuery, 'page' | 'pageSize'>,

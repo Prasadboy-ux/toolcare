@@ -37,6 +37,13 @@ export default async function EditEquipmentPage({ params }: { params: Promise<{ 
           calibrationIntervalDays: equipment.calibrationIntervalDays
             ? String(equipment.calibrationIntervalDays)
             : '',
+          calibrationWorkflowMode: equipment.calibrationWorkflowMode,
+          intervalJustification: equipment.intervalJustification ?? '',
+          ilacG24ReviewDate: equipment.ilacG24ReviewDate ?? '',
+          measurementRange: equipment.measurementRange ?? '',
+          resolution: equipment.resolution ?? '',
+          accuracySpec: equipment.accuracySpec ?? '',
+          purchaseDate: equipment.purchaseDate ?? '',
           acceptanceCriteria: equipment.acceptanceCriteria,
           notes: equipment.notes ?? '',
         }}

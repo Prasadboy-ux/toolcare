@@ -65,6 +65,7 @@ export interface AuthenticatedSession {
     readonly departmentId: string | null;
     readonly departmentName: string | null;
     readonly mfaEnabled: boolean;
+    readonly mfaEnforcedByAdmin: boolean;
     readonly mfaMandatory: boolean;
     readonly permissions: readonly Permission[];
   };
@@ -250,7 +251,8 @@ export async function resolveSessionByToken(
       departmentId: record.user.departmentId,
       departmentName: record.user.department?.name ?? null,
       mfaEnabled: record.user.mfaEnabled,
-      mfaMandatory: isMandatoryMfaRole(role),
+      mfaEnforcedByAdmin: record.user.mfaEnforcedByAdmin,
+      mfaMandatory: isMandatoryMfaRole(role) || record.user.mfaEnforcedByAdmin,
       permissions: permissionsForRole(role),
     },
   };

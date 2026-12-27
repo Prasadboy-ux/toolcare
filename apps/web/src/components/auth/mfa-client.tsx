@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, Check, Copy, KeyRound, ShieldCheck } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { buttonClasses } from '@/components/ui/button';
@@ -19,7 +19,9 @@ export function MfaClient({ mode }: MfaClientProps) {
 
   const [qrCodeDataUrl, setQrCodeDataUrl] = useState<string | null>(null);
   const [manualKey, setManualKey] = useState<string | null>(null);
+  const [copiedKey, setCopiedKey] = useState(false);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
+  const [copiedCodes, setCopiedCodes] = useState(false);
 
   async function startEnrollment() {
     setBusy(true);
@@ -40,6 +42,10 @@ export function MfaClient({ mode }: MfaClientProps) {
   async function submitVerify(event: React.FormEvent) {
     event.preventDefault();
     setError(null);
+    if (!code.trim()) {
+      setError('Enter your 6-digit authenticator code or recovery code.');
+      return;
+    }
     setBusy(true);
     const endpoint =
       mode === 'MFA_PENDING' ? '/api/v1/auth/mfa/verify' : '/api/v1/auth/mfa/enroll/confirm';
@@ -49,7 +55,11 @@ export function MfaClient({ mode }: MfaClientProps) {
     });
     setBusy(false);
     if (!res.ok) {
-      setError('Invalid verification code.');
+      if (res.status === 429 || res.error.code === 'RATE_LIMITED') {
+        setError('Too many invalid verification attempts. Please sign in again.');
+      } else {
+        setError('Invalid verification code.');
+      }
       return;
     }
     if (res.data.recoveryCodes) {
@@ -66,12 +76,31 @@ export function MfaClient({ mode }: MfaClientProps) {
     router.refresh();
   }
 
+  async function copyText(text: string, which: 'key' | 'codes') {
+    try {
+      await navigator.clipboard.writeText(text);
+      if (which === 'key') {
+        setCopiedKey(true);
+        setTimeout(() => setCopiedKey(false), 2000);
+      } else {
+        setCopiedCodes(true);
+        setTimeout(() => setCopiedCodes(false), 2000);
+      }
+    } catch {
+      // Clipboard API may be restricted on insecure origins cleanly.
+    }
+  }
+
   if (recoveryCodes) {
     return (
       <div className="flex flex-col gap-4">
-        <h1 className="text-navy text-xl font-semibold">Save your recovery codes</h1>
+        <div className="flex items-center gap-2">
+          <KeyRound size={20} aria-hidden="true" className="text-status-available shrink-0" />
+          <h1 className="text-navy text-xl font-semibold">Save your recovery codes</h1>
+        </div>
         <p className="text-muted text-sm">
-          Each code works once if you lose your authenticator app. They are shown only now.
+          Each code works once if you lose your authenticator app. Store them in a secure password
+          manager — they cannot be viewed again once you leave this step.
         </p>
         <ul className="border-border bg-bg grid grid-cols-2 gap-2 rounded-lg border p-3 font-mono text-sm">
           {recoveryCodes.map((c) => (
@@ -80,6 +109,23 @@ export function MfaClient({ mode }: MfaClientProps) {
             </li>
           ))}
         </ul>
+        <button
+          type="button"
+          onClick={() => void copyText(recoveryCodes.join('\n'), 'codes')}
+          className={`${buttonClasses('secondary')} w-full`}
+        >
+          {copiedCodes ? (
+            <>
+              <Check size={16} aria-hidden="true" />
+              Copied recovery codes
+            </>
+          ) : (
+            <>
+              <Copy size={16} aria-hidden="true" />
+              Copy recovery codes
+            </>
+          )}
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -96,13 +142,16 @@ export function MfaClient({ mode }: MfaClientProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 className="text-navy text-xl font-semibold">
-        {mode === 'MFA_PENDING' ? 'Two-factor verification' : 'Set up two-factor authentication'}
-      </h1>
+      <div className="flex items-center gap-2">
+        <ShieldCheck size={20} aria-hidden="true" className="text-royal shrink-0" />
+        <h1 className="text-navy text-xl font-semibold">
+          {mode === 'MFA_PENDING' ? 'Two-factor verification' : 'Set up two-factor authentication'}
+        </h1>
+      </div>
       <p className="text-muted text-sm">
         {mode === 'MFA_PENDING'
-          ? 'Enter the 6-digit code from your authenticator app, or one of your recovery codes.'
-          : 'Your administrator role requires an authenticator app before you can access ToolCare.'}
+          ? 'Enter the 6-digit code from your authenticator app, or a single-use recovery code.'
+          : 'Your account requires TOTP multi-factor authentication before accessing ToolCare.'}
       </p>
 
       {error ? (
@@ -127,18 +176,39 @@ export function MfaClient({ mode }: MfaClientProps) {
       ) : null}
 
       {qrCodeDataUrl ? (
-        <div className="border-border flex flex-col items-center gap-3 rounded-lg border p-4">
+        <div className="border-border bg-bg/50 flex flex-col items-center gap-3 rounded-lg border p-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={qrCodeDataUrl} alt="Authenticator QR code" width={200} height={200} />
-          <p className="text-muted text-center text-xs break-all">
-            Manual key: <code className="text-navy font-mono">{manualKey}</code>
-          </p>
+          <img src={qrCodeDataUrl} alt="Authenticator QR code" width={196} height={196} />
+          <div className="flex flex-col items-center gap-2 text-center">
+            <p className="text-muted text-xs break-all">
+              Manual key: <code className="text-navy font-mono font-semibold">{manualKey}</code>
+            </p>
+            {manualKey ? (
+              <button
+                type="button"
+                onClick={() => void copyText(manualKey, 'key')}
+                className="text-royal-strong inline-flex items-center gap-1 text-xs font-medium hover:underline"
+              >
+                {copiedKey ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : (
+                  <Copy size={14} aria-hidden="true" />
+                )}
+                {copiedKey ? 'Copied key' : 'Copy manual key'}
+              </button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
       {mode === 'MFA_PENDING' || qrCodeDataUrl ? (
         <form onSubmit={(e) => void submitVerify(e)} className="flex flex-col gap-4">
-          <FormField id="mfa-code" label="Verification code" required>
+          <FormField
+            id="mfa-code"
+            label="Verification code"
+            helper="6-digit TOTP code or XXXX-XXXX recovery code"
+            required
+          >
             <input
               id="mfa-code"
               type="text"

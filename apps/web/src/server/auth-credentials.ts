@@ -5,14 +5,13 @@ import type { PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { verifyDummyPassword, verifyPassword } from './crypto';
 import { getDb } from './db';
-import { isLoginRateLimited, recordLoginAttempt } from './rate-limit';
+import { isCredentialStuffingIp, isLoginRateLimited, recordLoginAttempt } from './rate-limit';
 
 /**
  * Auth.js Credentials provider definition (C-06, D-02).
  *
- * Per owner decision on C-06, Auth.js is used strictly for credential verification — its JWT
- * session strategy is NOT used and NO Auth.js session cookie is issued. All sessions are managed
- * by our first-party database-backed session layer in `./session.ts`.
+ * Auth.js is used strictly for credential verification — its JWT session strategy is NOT used
+ * and NO Auth.js session cookie is issued. All sessions are managed by `./session.ts`.
  */
 
 const credentialsSchema = z.object({
@@ -25,6 +24,7 @@ export interface VerifiedAccount {
   readonly username: string;
   readonly email: string;
   readonly mfaEnabled: boolean;
+  readonly mfaEnforcedByAdmin: boolean;
   readonly roleName: string;
   readonly newlyLocked: boolean;
 }
@@ -58,6 +58,25 @@ export async function verifyUserCredentials(
   }
 
   const normalized = parsed.data.identifier.toLowerCase();
+
+  // Protect against distributed/multi-account credential stuffing from one IP without causing DoS
+  // lockouts on victim accounts.
+  const stuffingDetected = await isCredentialStuffingIp(db, input.ipAddress, now);
+  if (stuffingDetected) {
+    await verifyDummyPassword(parsed.data.password);
+    await recordLoginAttempt(db, normalized, input.ipAddress, false, now);
+    await db.$transaction(async (tx) => {
+      await writeAuditLog(tx, {
+        actorUserId: null,
+        action: 'CREDENTIAL_STUFFING_DETECTED',
+        entityType: 'security',
+        ipAddress: input.ipAddress,
+        requestId: input.requestId,
+        summary: { identifier: normalized, reason: 'DISTINCT_TARGET_THRESHOLD_EXCEEDED' },
+      });
+    });
+    return { ok: false, reason: 'RATE_LIMITED' };
+  }
 
   // Check IP & account sliding-window rate limit first.
   const rateLimited = await isLoginRateLimited(db, normalized, input.ipAddress, now);
@@ -163,7 +182,12 @@ export async function verifyUserCredentials(
   await db.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: user.id },
-      data: { failedLoginCount: 0, lockCount: 0, lockedUntil: null },
+      data: {
+        failedLoginCount: 0,
+        lockCount: 0,
+        lockedUntil: null,
+        lastLoginAt: now,
+      },
     });
     await tx.loginAttempt.create({
       data: {
@@ -182,6 +206,7 @@ export async function verifyUserCredentials(
       username: user.username,
       email: user.email,
       mfaEnabled: user.mfaEnabled,
+      mfaEnforcedByAdmin: user.mfaEnforcedByAdmin,
       roleName: user.role.name,
       newlyLocked: false,
     },

@@ -2,8 +2,9 @@ import { hasPermission, type Permission } from '@toolcare/domain';
 import type { SessionState } from '@toolcare/db';
 import type { ZodType } from 'zod';
 import { clientIpFromHeaders, writeAuditLog } from './audit';
-import { verifyCsrfToken } from './csrf';
+import { verifyCsrfTokenAsync } from './csrf';
 import { getDb } from './db';
+import { getEnv } from './env';
 import { apiErrorResponse, requestIdFrom } from './http';
 import { getLogger } from './logger';
 import { GENERAL_API_LIMIT_PER_MIN, checkSlidingWindowLimit } from './rate-limit';
@@ -17,8 +18,9 @@ import {
  * Typed API route wrapper (AUTHENTICATION_AUTHORIZATION.md §2.3, SEC-03, SEC-11).
  *
  * Every `/api/v1` route handler MUST be declared via `defineApiRoute` so authorization, CSRF,
- * session state (including C-13 MFA_ENROLL_REQUIRED / MFA_PENDING isolation), re-authentication,
- * rate limiting, Zod validation, and uniform error handling cannot be accidentally skipped.
+ * Origin/Sec-Fetch-Site checks, session state (including C-13 MFA_ENROLL_REQUIRED / MFA_PENDING
+ * isolation), re-authentication, rate limiting, Zod validation, and uniform error handling cannot
+ * be accidentally skipped.
  */
 
 export class AppError extends Error {
@@ -54,8 +56,20 @@ export interface AuthenticatedRouteContext<
   readonly session: AuthenticatedSession;
 }
 
+export interface RouteRateLimitOption {
+  readonly limit: number;
+  readonly windowMs: number;
+  readonly keyPrefix: string;
+}
+
 type RouteAuthOption =
-  | { readonly auth: 'public' }
+  | {
+      readonly auth: 'public';
+      /** Enable double-submit CSRF enforcement on public state-changing endpoints (e.g. login, reset). */
+      readonly requireCsrf?: boolean;
+      /** Optional IP/request sliding-window rate limit for unauthenticated mutating routes. */
+      readonly rateLimit?: RouteRateLimitOption;
+    }
   | {
       readonly auth: 'session';
       /** Explicit allow-list of session states. Defaults to `['ACTIVE']` only. */
@@ -66,6 +80,8 @@ type RouteAuthOption =
       readonly requireReauth?: boolean;
       /** Whether to check double-submit CSRF header on non-safe methods. Default true. */
       readonly requireCsrf?: boolean;
+      /** Optional stricter per-user rate limit layered on top of general 300/min API limit. */
+      readonly rateLimit?: RouteRateLimitOption;
     };
 
 export type RouteHandler<TParams = Record<string, string>> = (
@@ -77,28 +93,83 @@ export type AuthRouteHandler<TParams = Record<string, string>> = (
 ) => Promise<Response>;
 
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const ALLOWED_FETCH_SITES = new Set(['same-origin', 'same-site', 'none']);
+
+function hasValidRequestOrigin(request: Request): boolean {
+  const secFetchSite = request.headers.get('sec-fetch-site');
+  if (secFetchSite && !ALLOWED_FETCH_SITES.has(secFetchSite.trim().toLowerCase())) {
+    return false;
+  }
+  const originHeader = request.headers.get('origin');
+  if (!originHeader) {
+    return true;
+  }
+  try {
+    const incomingOrigin = new URL(originHeader).origin;
+    const reqOrigin = new URL(request.url).origin;
+    const appOrigin = new URL(getEnv().APP_URL).origin;
+    return incomingOrigin === reqOrigin || incomingOrigin === appOrigin;
+  } catch {
+    return false;
+  }
+}
+
+async function verifyRequestCsrf(request: Request): Promise<boolean> {
+  const env = getEnv();
+  return verifyCsrfTokenAsync(request, {
+    isProduction: env.NODE_ENV === 'production',
+    hmacSecret: env.SESSION_SECRET,
+    requireSigned: false,
+  });
+}
+
+export interface DefinedApiRouteHandler<TParams = Record<string, string>> {
+  (request: Request): Promise<Response>;
+  (request: Request, context: { params: Promise<TParams> }): Promise<Response>;
+}
 
 export function defineApiRoute<TParams = Record<string, string>>(
-  options: { readonly auth: 'public' },
+  options: Extract<RouteAuthOption, { auth: 'public' }>,
   handler: RouteHandler<TParams>,
-): (request: Request, context?: { params: Promise<TParams> }) => Promise<Response>;
+): DefinedApiRouteHandler<TParams>;
 
 export function defineApiRoute<TParams = Record<string, string>>(
   options: Exclude<RouteAuthOption, { auth: 'public' }>,
   handler: AuthRouteHandler<TParams>,
-): (request: Request, context?: { params: Promise<TParams> }) => Promise<Response>;
+): DefinedApiRouteHandler<TParams>;
 
 export function defineApiRoute<TParams = Record<string, string>>(
   options: RouteAuthOption,
   handler: RouteHandler<TParams> | AuthRouteHandler<TParams>,
-): (request: Request, context?: { params: Promise<TParams> }) => Promise<Response> {
-  return async (request, nextContext) => {
+): DefinedApiRouteHandler<TParams> {
+  return async (request: Request, nextContext?: { params: Promise<TParams> }) => {
     const requestId = requestIdFrom(request.headers);
     const ipAddress = clientIpFromHeaders(request.headers);
     const params = nextContext?.params ? await nextContext.params : ({} as TParams);
 
     try {
+      if (MUTATING_METHODS.has(request.method) && !hasValidRequestOrigin(request)) {
+        return apiErrorResponse('FORBIDDEN', requestId);
+      }
+
       if (options.auth === 'public') {
+        if (options.requireCsrf && MUTATING_METHODS.has(request.method)) {
+          if (!(await verifyRequestCsrf(request))) {
+            return apiErrorResponse('FORBIDDEN', requestId);
+          }
+        }
+        if (options.rateLimit) {
+          const subject = ipAddress ?? 'unknown';
+          if (
+            !checkSlidingWindowLimit(
+              `${options.rateLimit.keyPrefix}:${subject}`,
+              options.rateLimit.limit,
+              options.rateLimit.windowMs,
+            )
+          ) {
+            return apiErrorResponse('RATE_LIMITED', requestId);
+          }
+        }
         return await (handler as RouteHandler<TParams>)({
           request,
           params,
@@ -122,9 +193,21 @@ export function defineApiRoute<TParams = Record<string, string>>(
         return apiErrorResponse('RATE_LIMITED', requestId);
       }
 
+      // Optional tighter rate limit for sensitive / privileged operations.
+      if (
+        options.rateLimit &&
+        !checkSlidingWindowLimit(
+          `${options.rateLimit.keyPrefix}:${session.user.id}`,
+          options.rateLimit.limit,
+          options.rateLimit.windowMs,
+        )
+      ) {
+        return apiErrorResponse('RATE_LIMITED', requestId);
+      }
+
       // Double-submit CSRF check for state-changing authenticated calls.
       if (options.requireCsrf !== false && MUTATING_METHODS.has(request.method)) {
-        if (!verifyCsrfToken(request)) {
+        if (!(await verifyRequestCsrf(request))) {
           return apiErrorResponse('FORBIDDEN', requestId);
         }
       }
@@ -176,6 +259,13 @@ export function defineApiRoute<TParams = Record<string, string>>(
 
 /** Parses and validates a JSON request body with Zod, throwing AppError(VALIDATION_FAILED). */
 export async function parseJsonBody<T>(request: Request, schema: ZodType<T>): Promise<T> {
+  const contentType = request.headers.get('content-type')?.toLowerCase() ?? '';
+  if (
+    contentType.includes('application/x-www-form-urlencoded') ||
+    contentType.includes('multipart/form-data')
+  ) {
+    throw new AppError('VALIDATION_FAILED', [{ field: 'body', issue: 'json_required' }]);
+  }
   let raw: unknown;
   try {
     raw = await request.json();

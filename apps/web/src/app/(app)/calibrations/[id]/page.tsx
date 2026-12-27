@@ -2,9 +2,11 @@ import { formatCalendarDate, hasPermission, isUuid, todayInTimeZone } from '@too
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { CalibrationFormClient } from '@/components/calibrations/calibration-form-client';
+import { CalibrationObservationsPanel } from '@/components/calibrations/calibration-observations-panel';
 import { buttonClasses } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
 import { getCalibrationById } from '@/server/calibration-service';
+import { listMeasurementObservations } from '@/server/calibration-workflow-service';
 import { getDb } from '@/server/db';
 import { getEnv } from '@/server/env';
 import { requireActiveSession } from '@/server/page-auth';
@@ -29,14 +31,21 @@ export default async function CalibrationDetailPage({
 
   const canCorrect =
     hasPermission(session.user.role, 'calibration:correct') && !record.supersededByRecordId;
-  const certs = canCorrect
-    ? await getDb().certificate.findMany({
-        where: { deletedAt: null },
-        select: { id: true, originalFilename: true },
-        orderBy: { uploadedAt: 'desc' },
-        take: 50,
-      })
-    : [];
+  const canRecordObs = hasPermission(session.user.role, 'calibration:record');
+  const [certs, observations] = await Promise.all([
+    canCorrect
+      ? getDb().certificate.findMany({
+          where: {
+            deletedAt: null,
+            OR: [{ equipmentId: record.equipmentId }, { equipmentId: null }],
+          },
+          select: { id: true, originalFilename: true },
+          orderBy: { uploadedAt: 'desc' },
+          take: 50,
+        })
+      : Promise.resolve([]),
+    listMeasurementObservations(id),
+  ]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -117,6 +126,12 @@ export default async function CalibrationDetailPage({
           </div>
         ) : null}
       </div>
+
+      <CalibrationObservationsPanel
+        calibrationRecordId={record.id}
+        initialRows={observations}
+        canRecord={canRecordObs}
+      />
 
       {canCorrect ? (
         <div className="flex flex-col gap-3">

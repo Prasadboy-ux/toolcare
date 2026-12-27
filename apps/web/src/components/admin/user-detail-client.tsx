@@ -1,11 +1,12 @@
 'use client';
 
 import { useState } from 'react';
-import { ROLES, ROLE_LABELS, type RoleName } from '@toolcare/domain';
+import { formatDate, ROLES, type RoleName } from '@toolcare/domain';
 import { buttonClasses } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
 import { FormField, inputClasses, selectClasses } from '@/components/ui/form-field';
 import { ReauthDialog } from '@/components/ui/reauth-dialog';
+import { ROLE_LABELS } from '@/lib/role-labels';
 import { apiRequest } from '@/lib/api-client';
 
 interface UserDetail {
@@ -17,10 +18,17 @@ interface UserDetail {
   role: RoleName;
   departmentId: string | null;
   mfaEnabled: boolean;
+  mfaEnforcedByAdmin: boolean;
   lockedUntil: string | null;
+  lastLoginAt: string | null;
 }
 
-interface ActivityRow {
+interface DepartmentOption {
+  id: string;
+  name: string;
+}
+
+interface ActivityItem {
   id: string;
   occurredAt: string;
   action: string;
@@ -28,12 +36,12 @@ interface ActivityRow {
   entityId: string | null;
 }
 
-interface UserDetailClientProps {
-  initialUser: UserDetail;
-  actorId: string;
-  actorRole: RoleName;
-  departments: readonly { id: string; name: string }[];
-  activity: readonly ActivityRow[];
+interface LoginAttemptItem {
+  id: string;
+  usernameOrEmail: string;
+  ipAddress: string | null;
+  succeeded: boolean;
+  attemptedAt: string;
 }
 
 export function UserDetailClient({
@@ -42,7 +50,17 @@ export function UserDetailClient({
   actorRole,
   departments,
   activity,
-}: UserDetailClientProps) {
+  loginAttempts = [],
+  timeZone = 'UTC',
+}: {
+  initialUser: UserDetail;
+  actorId: string;
+  actorRole: RoleName;
+  departments: DepartmentOption[];
+  activity: ActivityItem[];
+  loginAttempts?: LoginAttemptItem[];
+  timeZone?: string;
+}) {
   const [user, setUser] = useState(initialUser);
   const [fullName, setFullName] = useState(initialUser.fullName);
   const [departmentId, setDepartmentId] = useState(initialUser.departmentId ?? '');
@@ -83,16 +101,18 @@ export function UserDetailClient({
     label: string,
     successText: string,
     method: 'POST' | 'DELETE' = 'POST',
+    body?: Record<string, unknown>,
   ) {
     setMessage(null);
     const res = await apiRequest<{ data?: UserDetail }>(`/api/v1/admin/users/${user.id}${path}`, {
       method,
+      ...(body ? { body } : {}),
     });
     if (!res.ok) {
       if (res.error.code === 'REAUTH_REQUIRED') {
         setReauthAction({
           label,
-          run: () => runPostAction(path, label, successText, method),
+          run: () => runPostAction(path, label, successText, method, body),
         });
         return;
       }
@@ -171,9 +191,16 @@ export function UserDetailClient({
                 ))}
               </select>
             </FormField>
-            <div className="flex flex-col justify-end text-sm">
+            <div className="flex flex-col justify-end gap-0.5 text-xs">
               <span className="text-muted">Status: {user.status}</span>
-              <span className="text-muted">MFA: {user.mfaEnabled ? 'Enabled' : 'Not enabled'}</span>
+              <span className="text-muted">
+                MFA: {user.mfaEnabled ? 'Enrolled & active' : 'Not enrolled'}
+                {user.mfaEnforcedByAdmin ? ' (Mandatory by admin)' : ''}
+              </span>
+              <span className="text-muted">
+                Last login:{' '}
+                {user.lastLoginAt ? formatDate(new Date(user.lastLoginAt), timeZone) : 'Never'}
+              </span>
             </div>
             {canModify ? (
               <div className="sm:col-span-2">
@@ -186,7 +213,36 @@ export function UserDetailClient({
         </section>
 
         <section className="border-border shadow-card rounded-(--radius-card) border bg-white p-6">
-          <h2 className="text-navy text-lg font-semibold">Recent activity</h2>
+          <h2 className="text-navy text-lg font-semibold">Login activity</h2>
+          {loginAttempts.length === 0 ? (
+            <p className="text-muted mt-3 text-sm">No login attempts recorded yet.</p>
+          ) : (
+            <ul className="divide-border mt-3 divide-y text-xs">
+              {loginAttempts.map((a) => (
+                <li key={a.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-semibold ${
+                        a.succeeded
+                          ? 'bg-status-ok-bg text-status-ok'
+                          : 'bg-status-overdue-bg text-status-overdue'
+                      }`}
+                    >
+                      {a.succeeded ? 'Succeeded' : 'Failed'}
+                    </span>
+                    <span className="text-navy font-mono">{a.ipAddress ?? 'Direct / local'}</span>
+                  </div>
+                  <span className="text-muted tabular-nums">
+                    {formatDate(new Date(a.attemptedAt), timeZone)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section className="border-border shadow-card rounded-(--radius-card) border bg-white p-6">
+          <h2 className="text-navy text-lg font-semibold">Audit &amp; account activity</h2>
           {activity.length === 0 ? (
             <p className="text-muted mt-3 text-sm">No activity recorded for this account yet.</p>
           ) : (
@@ -195,7 +251,7 @@ export function UserDetailClient({
                 <li key={item.id} className="flex flex-wrap justify-between gap-2 py-2.5">
                   <span className="text-navy font-medium">{item.action}</span>
                   <span className="text-muted tabular-nums">
-                    {new Date(item.occurredAt).toISOString().slice(0, 16).replace('T', ' ')} UTC
+                    {formatDate(new Date(item.occurredAt), timeZone)}
                   </span>
                 </li>
               ))}
@@ -209,6 +265,25 @@ export function UserDetailClient({
           <h2 className="text-navy text-lg font-semibold">Account actions</h2>
           {canModify ? (
             <>
+              <button
+                type="button"
+                onClick={() =>
+                  void runPostAction(
+                    '/enforce-mfa',
+                    user.mfaEnforcedByAdmin
+                      ? 'remove mandatory MFA policy override'
+                      : 'enforce mandatory MFA for this user',
+                    user.mfaEnforcedByAdmin
+                      ? 'Mandatory MFA override cleared.'
+                      : 'Mandatory MFA enforced on next sign-in.',
+                    'POST',
+                    { enforced: !user.mfaEnforcedByAdmin },
+                  )
+                }
+                className={buttonClasses('secondary')}
+              >
+                {user.mfaEnforcedByAdmin ? 'Clear MFA requirement' : 'Enforce mandatory MFA'}
+              </button>
               <button
                 type="button"
                 onClick={() =>

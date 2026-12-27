@@ -1,11 +1,13 @@
 import {
+  CALIBRATION_WORKFLOW_MODES,
   computeNextDueDate,
   deriveEquipmentStatus,
   todayInTimeZone,
   newUuidV7,
+  type CalibrationWorkflowMode,
   type EquipmentStatus,
 } from '@toolcare/domain';
-import type { Prisma, PrismaClient } from '@toolcare/db';
+import { Prisma, type PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
@@ -35,14 +37,25 @@ export interface EquipmentDto {
   readonly locationName: string;
   readonly ownerUserId: string | null;
   readonly ownerUserName: string | null;
+  readonly custodianUserId: string | null;
+  readonly custodianUserName: string | null;
+  readonly measurementRange: string | null;
+  readonly resolution: string | null;
+  readonly accuracySpec: string | null;
+  readonly purchaseDate: string | null;
   readonly calibrationRequired: boolean;
   readonly calibrationIntervalDays: number | null;
+  readonly calibrationWorkflowMode: CalibrationWorkflowMode;
+  readonly intervalJustification: string | null;
+  readonly ilacG24ReviewDate: string | null;
   readonly acceptanceCriteria: string;
   readonly lastCalibrationDate: string | null;
   readonly nextDueDate: string | null;
   readonly currentStatus: EquipmentStatus;
   readonly restrictedUse: boolean;
   readonly restrictionText: string | null;
+  readonly retiredAt: string | null;
+  readonly retirementReason: string | null;
   readonly notes: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -53,6 +66,7 @@ const EQUIPMENT_INCLUDE = {
   department: { select: { name: true } },
   location: { select: { name: true } },
   ownerUser: { select: { fullName: true } },
+  custodianUser: { select: { fullName: true } },
 } satisfies Prisma.EquipmentInclude;
 
 type EquipmentWithRelations = Prisma.EquipmentGetPayload<{ include: typeof EQUIPMENT_INCLUDE }>;
@@ -138,14 +152,29 @@ function toEquipmentDto(
     locationName: row.location.name,
     ownerUserId: row.ownerUserId,
     ownerUserName: row.ownerUser?.fullName ?? null,
+    custodianUserId: row.custodianUserId,
+    custodianUserName: row.custodianUser?.fullName ?? null,
+    measurementRange: row.measurementRange,
+    resolution: row.resolution,
+    accuracySpec: row.accuracySpec,
+    purchaseDate: dateOnlyToIso(row.purchaseDate),
     calibrationRequired: row.calibrationRequired,
     calibrationIntervalDays: row.calibrationIntervalDays,
+    calibrationWorkflowMode: (CALIBRATION_WORKFLOW_MODES.includes(
+      row.calibrationWorkflowMode as CalibrationWorkflowMode,
+    )
+      ? row.calibrationWorkflowMode
+      : 'OUTSOURCED') as CalibrationWorkflowMode,
+    intervalJustification: row.intervalJustification,
+    ilacG24ReviewDate: dateOnlyToIso(row.ilacG24ReviewDate),
     acceptanceCriteria: row.acceptanceCriteria,
     lastCalibrationDate: dateOnlyToIso(row.lastCalibrationDate),
     nextDueDate: nextDue,
     currentStatus: derived.status,
     restrictedUse: derived.restricted,
     restrictionText: derived.restrictionText,
+    retiredAt: row.retiredAt?.toISOString() ?? null,
+    retirementReason: row.retirementReason,
     notes: row.notes,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -251,6 +280,78 @@ export async function listEquipment(
     }
   })();
 
+  if (params.sortBy === 'currentStatus') {
+    const conds: Prisma.Sql[] = [Prisma.sql`deleted_at IS NULL`];
+    if (params.departmentId) conds.push(Prisma.sql`department_id = ${params.departmentId}::uuid`);
+    if (params.locationId) conds.push(Prisma.sql`location_id = ${params.locationId}::uuid`);
+    if (params.categoryId) conds.push(Prisma.sql`category_id = ${params.categoryId}::uuid`);
+    if (params.restrictedOnly === true) conds.push(Prisma.sql`restricted_use = true`);
+    else if (params.restrictedOnly === false) conds.push(Prisma.sql`restricted_use = false`);
+    if (params.search) {
+      const pattern = `%${params.search}%`;
+      conds.push(
+        Prisma.sql`(equipment_code ILIKE ${pattern} OR name ILIKE ${pattern} OR manufacturer ILIKE ${pattern} OR model ILIKE ${pattern} OR serial_number ILIKE ${pattern})`,
+      );
+    }
+    if (params.status === 'OUT_OF_SERVICE' || params.status === 'UNDER_MAINTENANCE') {
+      conds.push(Prisma.sql`current_status = ${params.status}::"EquipmentStatus"`);
+    } else if (params.status === 'OVERDUE') {
+      conds.push(
+        Prisma.sql`current_status NOT IN ('OUT_OF_SERVICE', 'UNDER_MAINTENANCE') AND calibration_required = true AND next_due_date IS NOT NULL AND next_due_date < ${todayDate}::date`,
+      );
+    } else if (params.status === 'CALIBRATION_DUE') {
+      conds.push(
+        Prisma.sql`current_status NOT IN ('OUT_OF_SERVICE', 'UNDER_MAINTENANCE') AND calibration_required = true AND next_due_date IS NOT NULL AND next_due_date >= ${todayDate}::date AND next_due_date <= ${dueCutoffDate}::date`,
+      );
+    } else if (params.status === 'AVAILABLE') {
+      conds.push(
+        Prisma.sql`current_status NOT IN ('OUT_OF_SERVICE', 'UNDER_MAINTENANCE') AND (calibration_required = false OR next_due_date IS NULL OR next_due_date > ${dueCutoffDate}::date)`,
+      );
+    }
+
+    const whereSql = Prisma.join(conds, ' AND ');
+    const orderDirection = Prisma.raw(dir === 'desc' ? 'DESC' : 'ASC');
+    const offset = (params.page - 1) * params.pageSize;
+
+    const [idRows, total] = await Promise.all([
+      db.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT id
+        FROM equipment
+        WHERE ${whereSql}
+        ORDER BY
+          CASE
+            WHEN current_status IN ('OUT_OF_SERVICE', 'UNDER_MAINTENANCE') THEN current_status::text
+            WHEN calibration_required = true AND next_due_date IS NOT NULL AND next_due_date < ${todayDate}::date THEN 'OVERDUE'
+            WHEN calibration_required = true AND next_due_date IS NOT NULL AND next_due_date <= ${dueCutoffDate}::date THEN 'CALIBRATION_DUE'
+            ELSE 'AVAILABLE'
+          END ${orderDirection},
+          equipment_code ASC
+        LIMIT ${params.pageSize}
+        OFFSET ${offset}
+      `),
+      db.equipment.count({ where }),
+    ]);
+
+    const ids = idRows.map((r) => r.id);
+    const fetched =
+      ids.length === 0
+        ? []
+        : await db.equipment.findMany({
+            where: { id: { in: ids } },
+            include: EQUIPMENT_INCLUDE,
+          });
+    const byId = new Map(fetched.map((row) => [row.id, row]));
+    const ordered = ids
+      .map((id) => byId.get(id))
+      .filter((row): row is NonNullable<typeof row> => Boolean(row));
+
+    return {
+      data: ordered.map((row) => toEquipmentDto(row, dueWindowDays, todayLocal)),
+      total,
+      calibrationDueWindowDays: dueWindowDays,
+    };
+  }
+
   const [rows, total] = await Promise.all([
     db.equipment.findMany({
       where,
@@ -303,6 +404,7 @@ async function assertReferencesExist(
     departmentId?: string;
     locationId?: string;
     ownerUserId?: string | null;
+    custodianUserId?: string | null;
   },
 ): Promise<void> {
   if (refs.categoryId) {
@@ -339,6 +441,17 @@ async function assertReferencesExist(
       throw new AppError('VALIDATION_FAILED', [{ field: 'ownerUserId', issue: 'user_not_active' }]);
     }
   }
+  if (refs.custodianUserId) {
+    const custodian = await db.user.findFirst({
+      where: { id: refs.custodianUserId, status: 'ACTIVE', deletedAt: null },
+      select: { id: true },
+    });
+    if (!custodian) {
+      throw new AppError('VALIDATION_FAILED', [
+        { field: 'custodianUserId', issue: 'user_not_active' },
+      ]);
+    }
+  }
 }
 
 export async function createEquipment(
@@ -353,8 +466,16 @@ export async function createEquipment(
     departmentId: string;
     locationId: string;
     ownerUserId?: string | null;
+    custodianUserId?: string | null;
+    measurementRange?: string | null;
+    resolution?: string | null;
+    accuracySpec?: string | null;
+    purchaseDate?: string | null;
     calibrationRequired: boolean;
     calibrationIntervalDays?: number | null;
+    calibrationWorkflowMode?: CalibrationWorkflowMode;
+    intervalJustification?: string | null;
+    ilacG24ReviewDate?: string | null;
     acceptanceCriteria: string;
     notes?: string | null;
   },
@@ -403,8 +524,16 @@ export async function createEquipment(
         departmentId: input.departmentId,
         locationId: input.locationId,
         ownerUserId: input.ownerUserId ?? null,
+        custodianUserId: input.custodianUserId ?? null,
+        measurementRange: input.measurementRange?.trim() || null,
+        resolution: input.resolution?.trim() || null,
+        accuracySpec: input.accuracySpec?.trim() || null,
+        purchaseDate: input.purchaseDate ? isoToDateOnly(input.purchaseDate) : null,
         calibrationRequired: input.calibrationRequired,
         calibrationIntervalDays: input.calibrationRequired ? input.calibrationIntervalDays! : null,
+        calibrationWorkflowMode: input.calibrationWorkflowMode ?? 'OUTSOURCED',
+        intervalJustification: input.intervalJustification?.trim() || null,
+        ilacG24ReviewDate: input.ilacG24ReviewDate ? isoToDateOnly(input.ilacG24ReviewDate) : null,
         acceptanceCriteria: input.acceptanceCriteria.trim(),
         currentStatus: 'AVAILABLE',
         restrictedUse: false,
@@ -456,8 +585,16 @@ export async function updateEquipment(
     departmentId?: string;
     locationId?: string;
     ownerUserId?: string | null;
+    custodianUserId?: string | null;
+    measurementRange?: string | null;
+    resolution?: string | null;
+    accuracySpec?: string | null;
+    purchaseDate?: string | null;
     calibrationRequired?: boolean;
     calibrationIntervalDays?: number | null;
+    calibrationWorkflowMode?: CalibrationWorkflowMode;
+    intervalJustification?: string | null;
+    ilacG24ReviewDate?: string | null;
     acceptanceCriteria?: string;
     notes?: string | null;
   },
@@ -498,7 +635,72 @@ export async function updateEquipment(
   const dueWindowDays = await getDueWindowDays(db);
   const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
 
+  const calConfigChanged =
+    nextCalReq !== current.calibrationRequired ||
+    (nextCalReq ? nextInterval : null) !== current.calibrationIntervalDays;
+
   const updated = await db.$transaction(async (tx) => {
+    let nextDueUpdate: Date | null | undefined = undefined;
+    let derivedUpdate: {
+      status: EquipmentStatus;
+      restricted: boolean;
+      restrictionText: string | null;
+    } | null = null;
+
+    if (calConfigChanged) {
+      const nextDueIso =
+        !nextCalReq || !current.lastCalibrationDate || !nextInterval
+          ? null
+          : computeNextDueDate(dateOnlyToIso(current.lastCalibrationDate)!, nextInterval);
+      nextDueUpdate = nextDueIso ? isoToDateOnly(nextDueIso) : null;
+
+      const [openFailInv, openCorrective, latestCal, latestClosedInv] = await Promise.all([
+        tx.investigation.findFirst({
+          where: {
+            equipmentId: id,
+            status: 'OPEN',
+            triggerResult: 'FAIL',
+            calibrationRecord: { supersededBy: { is: null } },
+          },
+          select: { id: true },
+        }),
+        tx.maintenanceRecord.count({
+          where: { equipmentId: id, maintenanceType: 'CORRECTIVE', completionStatus: 'OPEN' },
+        }),
+        tx.calibrationRecord.findFirst({
+          where: { equipmentId: id, supersededBy: { is: null } },
+          include: { investigation: true },
+          orderBy: [{ performedOn: 'desc' }, { recordedAt: 'desc' }],
+        }),
+        tx.investigation.findFirst({
+          where: {
+            equipmentId: id,
+            status: 'CLOSED',
+            decision: { not: null },
+            calibrationRecord: { supersededBy: { is: null } },
+          },
+          orderBy: [{ decidedAt: 'desc' }, { openedAt: 'desc' }],
+        }),
+      ]);
+
+      derivedUpdate = deriveEquipmentStatus({
+        calibrationRequired: nextCalReq,
+        nextDueDate: nextDueIso,
+        todayLocal,
+        calibrationDueWindowDays: dueWindowDays,
+        hasOpenFailInvestigation: Boolean(openFailInv),
+        hasOpenCorrectiveMaintenance: openCorrective > 0,
+        latestCalibrationResult:
+          (latestCal?.result as 'PASS' | 'FAIL' | 'CONDITIONAL_RESTRICTED_USE' | undefined) ?? null,
+        latestCalibrationRestrictionText: latestCal?.restrictionDescription ?? null,
+        latestCalibrationHasDecision:
+          latestCal?.investigation?.status === 'CLOSED' &&
+          latestCal.investigation.decision !== null,
+        latestDecision: latestClosedInv?.decision ?? null,
+        latestDecisionRestrictionText: latestClosedInv?.restrictionText ?? null,
+      });
+    }
+
     const row = await tx.equipment.update({
       where: { id },
       data: {
@@ -510,15 +712,63 @@ export async function updateEquipment(
         ...(input.departmentId !== undefined ? { departmentId: input.departmentId } : {}),
         ...(input.locationId !== undefined ? { locationId: input.locationId } : {}),
         ...(input.ownerUserId !== undefined ? { ownerUserId: input.ownerUserId } : {}),
+        ...(input.custodianUserId !== undefined ? { custodianUserId: input.custodianUserId } : {}),
+        ...(input.measurementRange !== undefined
+          ? { measurementRange: input.measurementRange?.trim() || null }
+          : {}),
+        ...(input.resolution !== undefined ? { resolution: input.resolution?.trim() || null } : {}),
+        ...(input.accuracySpec !== undefined
+          ? { accuracySpec: input.accuracySpec?.trim() || null }
+          : {}),
+        ...(input.purchaseDate !== undefined
+          ? { purchaseDate: input.purchaseDate ? isoToDateOnly(input.purchaseDate) : null }
+          : {}),
         calibrationRequired: nextCalReq,
         calibrationIntervalDays: nextCalReq ? nextInterval : null,
+        ...(input.calibrationWorkflowMode !== undefined
+          ? { calibrationWorkflowMode: input.calibrationWorkflowMode }
+          : {}),
+        ...(input.intervalJustification !== undefined
+          ? { intervalJustification: input.intervalJustification?.trim() || null }
+          : {}),
+        ...(input.ilacG24ReviewDate !== undefined
+          ? {
+              ilacG24ReviewDate: input.ilacG24ReviewDate
+                ? isoToDateOnly(input.ilacG24ReviewDate)
+                : null,
+            }
+          : {}),
         ...(input.acceptanceCriteria !== undefined
           ? { acceptanceCriteria: input.acceptanceCriteria.trim() }
           : {}),
         ...(input.notes !== undefined ? { notes: input.notes?.trim() || null } : {}),
+        ...(nextDueUpdate !== undefined ? { nextDueDate: nextDueUpdate } : {}),
+        ...(derivedUpdate
+          ? {
+              currentStatus: derivedUpdate.status,
+              restrictedUse: derivedUpdate.restricted,
+              restrictionText: derivedUpdate.restrictionText,
+            }
+          : {}),
       },
       include: EQUIPMENT_INCLUDE,
     });
+
+    if (derivedUpdate && derivedUpdate.status !== current.currentStatus) {
+      await tx.equipmentStatusHistory.create({
+        data: {
+          id: newUuidV7(),
+          equipmentId: row.id,
+          previousStatus: current.currentStatus as EquipmentStatus,
+          newStatus: derivedUpdate.status,
+          restrictedUse: derivedUpdate.restricted,
+          restrictionText: derivedUpdate.restrictionText,
+          reason: 'EQUIPMENT_UPDATED',
+          changedByUserId: actor.id,
+        },
+      });
+    }
+
     await writeAuditLog(tx, {
       actorUserId: actor.id,
       action: 'EQUIPMENT_UPDATED',
@@ -535,6 +785,62 @@ export async function updateEquipment(
         oldCalibrationRequired: current.calibrationRequired,
         newCalibrationRequired: row.calibrationRequired,
       },
+    });
+    return row;
+  });
+
+  return toEquipmentDto(updated, dueWindowDays, todayLocal);
+}
+
+export async function retireEquipment(
+  actor: AuditActor,
+  id: string,
+  reason: string,
+  db: PrismaClient = getDb(),
+): Promise<EquipmentDto> {
+  const current = await db.equipment.findFirst({ where: { id, deletedAt: null } });
+  if (!current) throw new AppError('NOT_FOUND');
+  if (current.retiredAt !== null) {
+    throw new AppError('CONFLICT', [{ field: 'equipment', issue: 'already_retired' }]);
+  }
+
+  const dueWindowDays = await getDueWindowDays(db);
+  const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
+  const now = new Date();
+
+  const updated = await db.$transaction(async (tx) => {
+    const row = await tx.equipment.update({
+      where: { id },
+      data: {
+        retiredAt: now,
+        retirementReason: reason.trim(),
+        currentStatus: 'OUT_OF_SERVICE',
+        restrictedUse: true,
+        restrictionText: `Retired: ${reason.trim()}`,
+      },
+      include: EQUIPMENT_INCLUDE,
+    });
+    await tx.equipmentStatusHistory.create({
+      data: {
+        id: newUuidV7(now.getTime()),
+        equipmentId: id,
+        previousStatus: current.currentStatus as EquipmentStatus,
+        newStatus: 'OUT_OF_SERVICE',
+        restrictedUse: true,
+        restrictionText: `Retired: ${reason.trim()}`,
+        reason: 'EQUIPMENT_RETIRED',
+        changedByUserId: actor.id,
+        changedAt: now,
+      },
+    });
+    await writeAuditLog(tx, {
+      actorUserId: actor.id,
+      action: 'EQUIPMENT_RETIRED',
+      entityType: 'equipment',
+      entityId: id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      summary: { equipmentCode: current.equipmentCode, reason: reason.trim() },
     });
     return row;
   });

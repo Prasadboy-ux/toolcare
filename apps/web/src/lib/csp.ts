@@ -5,8 +5,11 @@
  * `style-src` allows 'unsafe-inline' because React and the charting library set `style`
  * attributes; scripts, the higher-risk surface, are restricted to the nonce.
  */
-export function buildCsp(nonce: string, options: { isDevelopment: boolean }): string {
-  const { isDevelopment } = options;
+export function buildCsp(
+  nonce: string,
+  options: { isDevelopment: boolean; upgradeInsecureRequests?: boolean },
+): string {
+  const { isDevelopment, upgradeInsecureRequests = !isDevelopment } = options;
   const directives: string[] = [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ''}`,
@@ -14,11 +17,13 @@ export function buildCsp(nonce: string, options: { isDevelopment: boolean }): st
     "img-src 'self' data: blob:",
     "font-src 'self'",
     "connect-src 'self'",
+    "media-src 'none'",
+    "manifest-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
   ];
-  if (!isDevelopment) directives.push('upgrade-insecure-requests');
+  if (upgradeInsecureRequests) directives.push('upgrade-insecure-requests');
   return directives.join('; ');
 }

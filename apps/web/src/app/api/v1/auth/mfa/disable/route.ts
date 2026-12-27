@@ -12,7 +12,11 @@ export const POST = defineApiRoute(
     await db.$transaction(async (tx) => {
       await tx.user.update({
         where: { id: session.user.id },
-        data: { mfaEnabled: false, mfaSecretEncrypted: null },
+        data: {
+          mfaEnabled: false,
+          mfaSecretEncrypted: null,
+          mfaPendingSecretEncrypted: null,
+        },
       });
       await tx.mfaRecoveryCode.updateMany({
         where: { userId: session.user.id, usedAt: null },

@@ -3,7 +3,7 @@
 import { Bell, LogOut, Search, User } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { ROLE_LABELS, type RoleName } from '@toolcare/domain';
 import { apiRequest } from '@/lib/api-client';
 
@@ -12,22 +12,28 @@ interface TopBarActionsProps {
   role: RoleName;
 }
 
-/** Global search, notifications link, and user menu (profile, logout, logout all). */
+/** Global search, notifications link, and keyboard-navigable account menu. */
 export function TopBarActions({ fullName, role }: TopBarActionsProps) {
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const menuRef = useRef<HTMLDivElement>(null);
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuListRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
 
   useEffect(() => {
     function handleOutside(event: MouseEvent) {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+      if (menuContainerRef.current && !menuContainerRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
       }
     }
     function handleEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setMenuOpen(false);
+      if (event.key === 'Escape' && menuOpen) {
+        setMenuOpen(false);
+        triggerRef.current?.focus();
+      }
     }
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEscape);
@@ -35,7 +41,27 @@ export function TopBarActions({ fullName, role }: TopBarActionsProps) {
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleEscape);
     };
-  }, []);
+  }, [menuOpen]);
+
+  function handleMenuKeyDown(event: React.KeyboardEvent) {
+    const items = menuListRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
+    if (!items || items.length === 0) return;
+    const arr = Array.from(items);
+    const activeIndex = arr.indexOf(document.activeElement as HTMLElement);
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      arr[(activeIndex + 1) % arr.length]?.focus();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      arr[(activeIndex - 1 + arr.length) % arr.length]?.focus();
+    } else if (event.key === 'Home') {
+      event.preventDefault();
+      arr[0]?.focus();
+    } else if (event.key === 'End') {
+      event.preventDefault();
+      arr[arr.length - 1]?.focus();
+    }
+  }
 
   function handleSearch(event: React.FormEvent) {
     event.preventDefault();
@@ -48,7 +74,7 @@ export function TopBarActions({ fullName, role }: TopBarActionsProps) {
     await apiRequest(all ? '/api/v1/auth/logout-all' : '/api/v1/auth/logout', { method: 'POST' });
     setBusy(false);
     setMenuOpen(false);
-    router.push('/login');
+    router.push('/login?notice=logged_out');
     router.refresh();
   }
 
@@ -81,12 +107,14 @@ export function TopBarActions({ fullName, role }: TopBarActionsProps) {
         <Bell size={18} aria-hidden="true" />
       </Link>
 
-      <div ref={menuRef} className="relative">
+      <div ref={menuContainerRef} className="relative">
         <button
+          ref={triggerRef}
           type="button"
           aria-label={`Account menu for ${fullName}`}
           aria-expanded={menuOpen}
           aria-haspopup="menu"
+          aria-controls={menuId}
           onClick={() => setMenuOpen((prev) => !prev)}
           className="border-border text-navy hover:bg-bg flex min-h-11 min-w-11 items-center justify-center gap-2 rounded-lg border bg-white px-3 text-sm font-medium transition-colors duration-150 ease-out sm:min-w-0 md:min-h-10"
         >
@@ -96,8 +124,11 @@ export function TopBarActions({ fullName, role }: TopBarActionsProps) {
 
         {menuOpen ? (
           <div
+            ref={menuListRef}
+            id={menuId}
             role="menu"
-            className="border-border absolute end-0 top-full z-40 mt-2 w-60 rounded-(--radius-card) border bg-white p-2 shadow-lg"
+            onKeyDown={handleMenuKeyDown}
+            className="border-border shadow-popover absolute end-0 top-full z-40 mt-2 w-60 rounded-(--radius-card) border bg-white p-2"
           >
             <div className="border-border mb-1 border-b px-3 py-2">
               <p className="text-navy truncate text-sm font-semibold">{fullName}</p>

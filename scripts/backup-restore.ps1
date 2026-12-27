@@ -86,7 +86,7 @@ try {
   if ($LASTEXITCODE -ne 0) { throw "pg_restore failed." }
 
   Write-Host "5. Comparing row counts and audit_logs sequence continuity ..."
-  $tables = @('users', 'departments', 'locations', 'equipment_categories', 'equipment', 'calibration_records', 'maintenance_records', 'investigations', 'certificates', 'notifications', 'audit_logs')
+  $tables = @('users', 'departments', 'locations', 'equipment_categories', 'equipment', 'calibration_records', 'maintenance_records', 'investigations', 'certificates', 'notifications', 'audit_logs', 'iso_compliance_requirements', 'calibration_requests', 'calibration_providers', 'traceability_links', 'uncertainty_budgets', 'nonconformities', 'controlled_documents')
   $allMatch = $true
   foreach ($t in $tables) {
     $srcCount = (& $Psql -h 127.0.0.1 -p $Port -U $SuperUser -d toolcare_dev -t -A -c "SELECT count(*) FROM public.$t;").Trim()

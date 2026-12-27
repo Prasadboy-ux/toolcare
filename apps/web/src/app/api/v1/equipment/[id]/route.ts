@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { isUuid } from '@toolcare/domain';
+import { CALIBRATION_WORKFLOW_MODES, isIsoDate, isUuid } from '@toolcare/domain';
 import { getEquipmentById, softDeleteEquipment, updateEquipment } from '@/server/equipment-service';
 import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
 
@@ -12,8 +12,16 @@ const updateSchema = z.object({
   departmentId: z.uuid().optional(),
   locationId: z.uuid().optional(),
   ownerUserId: z.uuid().nullable().optional(),
+  custodianUserId: z.uuid().nullable().optional(),
+  measurementRange: z.string().trim().max(200).nullable().optional(),
+  resolution: z.string().trim().max(120).nullable().optional(),
+  accuracySpec: z.string().trim().max(200).nullable().optional(),
+  purchaseDate: z.string().refine(isIsoDate, 'invalid_iso_date').nullable().optional(),
   calibrationRequired: z.boolean().optional(),
   calibrationIntervalDays: z.number().int().positive().max(3650).nullable().optional(),
+  calibrationWorkflowMode: z.enum(CALIBRATION_WORKFLOW_MODES).optional(),
+  intervalJustification: z.string().trim().max(2000).nullable().optional(),
+  ilacG24ReviewDate: z.string().refine(isIsoDate, 'invalid_iso_date').nullable().optional(),
   acceptanceCriteria: z.string().trim().min(1).max(2000).optional(),
   notes: z.string().trim().max(2000).nullable().optional(),
 });

@@ -1,4 +1,10 @@
-import { canAssignRole, canModifyUserWithRole, newUuidV7, type RoleName } from '@toolcare/domain';
+import {
+  canAssignRole,
+  canModifyUserWithRole,
+  isMandatoryMfaRole,
+  newUuidV7,
+  type RoleName,
+} from '@toolcare/domain';
 import type { Prisma, PrismaClient, UserStatus } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { issueActivationToken, requestPasswordReset, sendActivationEmail } from './auth-service';
@@ -26,8 +32,11 @@ export interface SafeUserDto {
   readonly departmentId: string | null;
   readonly departmentName: string | null;
   readonly mfaEnabled: boolean;
+  readonly mfaEnforcedByAdmin: boolean;
   readonly failedLoginCount: number;
+  readonly lockCount: number;
   readonly lockedUntil: string | null;
+  readonly lastLoginAt: string | null;
   readonly deletedAt: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
@@ -51,8 +60,11 @@ export function toSafeUserDto(user: UserWithRelations): SafeUserDto {
     departmentId: user.departmentId,
     departmentName: user.department?.name ?? null,
     mfaEnabled: user.mfaEnabled,
+    mfaEnforcedByAdmin: user.mfaEnforcedByAdmin,
     failedLoginCount: user.failedLoginCount,
+    lockCount: user.lockCount,
     lockedUntil: user.lockedUntil?.toISOString() ?? null,
+    lastLoginAt: user.lastLoginAt?.toISOString() ?? null,
     deletedAt: user.deletedAt?.toISOString() ?? null,
     createdAt: user.createdAt.toISOString(),
     updatedAt: user.updatedAt.toISOString(),
@@ -501,6 +513,9 @@ export async function adminTriggerPasswordReset(
   if (!canModifyUserWithRole(actor.role, target.role.name as RoleName)) {
     throw new AppError('FORBIDDEN');
   }
+  if (target.status !== 'ACTIVE') {
+    throw new AppError('CONFLICT', [{ field: 'status', issue: 'user_not_active' }]);
+  }
   const result = await requestPasswordReset(
     { email: target.email, ipAddress: actor.ipAddress, requestId: actor.requestId },
     { db },
@@ -513,7 +528,55 @@ export async function adminTriggerPasswordReset(
       entityId: target.id,
       ipAddress: actor.ipAddress,
       requestId: actor.requestId,
+      summary: { targetStatus: target.status },
     });
   });
   return result;
+}
+
+export async function enforceUserMfaPolicy(
+  actor: { id: string; role: RoleName; ipAddress: string | null; requestId: string },
+  targetId: string,
+  enforced: boolean,
+  options: { db?: PrismaClient } = {},
+): Promise<SafeUserDto> {
+  const db = options.db ?? getDb();
+  const target = await db.user.findUnique({ where: { id: targetId }, include: SAFE_USER_INCLUDE });
+  if (!target || target.deletedAt !== null) throw new AppError('NOT_FOUND');
+
+  const currentRole = target.role.name as RoleName;
+  if (!canModifyUserWithRole(actor.role, currentRole)) {
+    throw new AppError('FORBIDDEN');
+  }
+  if (!enforced && isMandatoryMfaRole(currentRole)) {
+    throw new AppError('CONFLICT', [{ field: 'mfa', issue: 'mandatory_for_role' }]);
+  }
+
+  const now = new Date();
+  const updated = await db.$transaction(async (tx) => {
+    const row = await tx.user.update({
+      where: { id: target.id },
+      data: { mfaEnforcedByAdmin: enforced },
+      include: SAFE_USER_INCLUDE,
+    });
+    if (enforced && !target.mfaEnabled) {
+      // Force active sessions to re-authenticate and enroll MFA immediately.
+      await revokeAllUserSessions(tx, target.id, now);
+    }
+    await writeAuditLog(tx, {
+      actorUserId: actor.id,
+      action: 'MFA_POLICY_UPDATED',
+      entityType: 'user',
+      entityId: target.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      summary: {
+        previousEnforced: target.mfaEnforcedByAdmin,
+        enforcedByAdmin: enforced,
+      },
+    });
+    return row;
+  });
+
+  return toSafeUserDto(updated);
 }

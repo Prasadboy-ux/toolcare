@@ -199,6 +199,65 @@ export async function downloadCertificate(
   return { originalFilename: row.originalFilename, mimeType: row.mimeType, bytes };
 }
 
+export async function downloadCertificateStream(
+  actor: AuditActor,
+  id: string,
+  options: { db?: PrismaClient; storage?: StorageAdapter } = {},
+): Promise<{
+  originalFilename: string;
+  mimeType: string;
+  sizeBytes: number;
+  stream: ReadableStream<Uint8Array>;
+}> {
+  const db = options.db ?? getDb();
+  const storage = options.storage ?? getStorageAdapter();
+
+  const row = await db.certificate.findFirst({ where: { id, deletedAt: null } });
+  if (!row) throw new AppError('NOT_FOUND');
+
+  let stream: ReadableStream<Uint8Array>;
+  let sizeBytes = Number(row.sizeBytes);
+  try {
+    if (storage.getStream) {
+      const opened = await storage.getStream(row.storageKey);
+      stream = opened.stream;
+      sizeBytes = opened.sizeBytes;
+    } else {
+      const bytes = await storage.get(row.storageKey);
+      sizeBytes = bytes.byteLength;
+      stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new Uint8Array(bytes));
+          controller.close();
+        },
+      });
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+      getLogger().warn(
+        { certificateId: row.id, requestId: actor.requestId },
+        'certificate file missing from private storage',
+      );
+      throw new AppError('NOT_FOUND');
+    }
+    throw error;
+  }
+
+  await db.$transaction(async (tx) => {
+    await writeAuditLog(tx, {
+      actorUserId: actor.id,
+      action: 'CERTIFICATE_DOWNLOADED',
+      entityType: 'certificate',
+      entityId: row.id,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      summary: { originalFilename: row.originalFilename, sha256: row.sha256 },
+    });
+  });
+
+  return { originalFilename: row.originalFilename, mimeType: row.mimeType, sizeBytes, stream };
+}
+
 /** Logical delete only (FILE_STORAGE_DESIGN.md §4): physical file stays on disk per retention. */
 export async function withdrawCertificate(
   actor: AuditActor,

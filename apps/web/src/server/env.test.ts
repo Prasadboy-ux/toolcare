@@ -41,6 +41,9 @@ describe('parseEnv', () => {
     expect(env.UPLOAD_MAX_BYTES).toBe(10 * 1024 * 1024);
     expect(env.LOG_LEVEL).toBe('info');
     expect(env.SMTP_PORT).toBe(1025);
+    expect(env.TRUST_PROXY).toBe(false);
+    expect(env.TRUSTED_PROXY_HOPS).toBe(1);
+    expect(env.ENABLE_SCHEDULER).toBe(true);
   });
 
   it('treats empty strings as not set', () => {
@@ -113,6 +116,17 @@ describe('parseEnv', () => {
   it('requires SMTP credentials as a pair', () => {
     expect(issuesFor(validEnv({ SMTP_USER: 'mailer' }))).toContain('SMTP_PASSWORD');
     expect(issuesFor(validEnv({ SMTP_USER: 'mailer', SMTP_PASSWORD: 'pw' }))).toEqual([]);
+  });
+
+  it('validates proxy trust and scheduler boolean flags', () => {
+    const trusted = parseEnv(
+      validEnv({ TRUST_PROXY: 'true', TRUSTED_PROXY_HOPS: '2', ENABLE_SCHEDULER: 'false' }),
+    );
+    expect(trusted.TRUST_PROXY).toBe(true);
+    expect(trusted.TRUSTED_PROXY_HOPS).toBe(2);
+    expect(trusted.ENABLE_SCHEDULER).toBe(false);
+    expect(issuesFor(validEnv({ TRUST_PROXY: 'yes' }))).toContain('TRUST_PROXY');
+    expect(issuesFor(validEnv({ TRUSTED_PROXY_HOPS: '0' }))).toContain('TRUSTED_PROXY_HOPS');
   });
 
   it('never includes secret values in the error message', () => {

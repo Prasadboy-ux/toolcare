@@ -1,18 +1,22 @@
-import { existsSync } from 'node:fs';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { createReadStream, existsSync } from 'node:fs';
+import { access, constants, mkdir, readFile, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { newUuidV7 } from '@toolcare/domain';
 import { getEnv } from './env';
 
 /**
  * Private file storage adapter (FILE_STORAGE_DESIGN.md §1, §3, AC-CRT-04).
  * Uses sharded random UUIDv7 storage keys outside the web root; original filenames are NEVER used
- * in filesystem paths.
+ * in filesystem paths. Supports streaming downloads for large PDFs and images.
  */
 
 export interface StorageAdapter {
   put(extension: 'pdf' | 'jpg' | 'png', bytes: Buffer, now?: Date): Promise<{ storageKey: string }>;
   get(storageKey: string): Promise<Buffer>;
+  getStream?(
+    storageKey: string,
+  ): Promise<{ stream: ReadableStream<Uint8Array>; sizeBytes: number }>;
   delete(storageKey: string): Promise<void>;
 }
 
@@ -89,6 +93,16 @@ export class LocalPrivateStorageAdapter implements StorageAdapter {
     return readFile(target);
   }
 
+  async getStream(
+    storageKey: string,
+  ): Promise<{ stream: ReadableStream<Uint8Array>; sizeBytes: number }> {
+    const target = this.resolveSafePath(storageKey);
+    const info = await stat(target);
+    const nodeStream = createReadStream(target);
+    const webStream = Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>;
+    return { stream: webStream, sizeBytes: info.size };
+  }
+
   async delete(storageKey: string): Promise<void> {
     const target = this.resolveSafePath(storageKey);
     try {
@@ -98,6 +112,17 @@ export class LocalPrivateStorageAdapter implements StorageAdapter {
         throw error;
       }
     }
+  }
+}
+
+export async function verifyStorageWritable(): Promise<boolean> {
+  try {
+    const root = resolveStorageRoot(getEnv().STORAGE_PATH);
+    await mkdir(root, { recursive: true });
+    await access(root, constants.W_OK | constants.R_OK);
+    return true;
+  } catch {
+    return false;
   }
 }
 

@@ -104,7 +104,7 @@ export function DashboardClient({
   const kpis = [
     {
       label: 'Total equipment',
-      value: summary.totalEquipment.toLocaleString(),
+      value: summary.totalEquipment.toLocaleString('en-US'),
       href: '/equipment',
       icon: Gauge,
       tone: 'text-navy',
@@ -112,7 +112,7 @@ export function DashboardClient({
     },
     {
       label: 'Available',
-      value: summary.availableCount.toLocaleString(),
+      value: summary.availableCount.toLocaleString('en-US'),
       href: '/equipment?status=AVAILABLE&restrictedOnly=false',
       icon: CheckCircle2,
       tone: 'text-status-available',
@@ -120,7 +120,7 @@ export function DashboardClient({
     },
     {
       label: 'Restricted use',
-      value: summary.restrictedCount.toLocaleString(),
+      value: summary.restrictedCount.toLocaleString('en-US'),
       href: '/equipment?restrictedOnly=true',
       icon: AlertTriangle,
       tone: 'text-status-due',
@@ -128,7 +128,7 @@ export function DashboardClient({
     },
     {
       label: `Due soon (${summary.calibrationDueWindowDays} days)`,
-      value: summary.dueSoonCount.toLocaleString(),
+      value: summary.dueSoonCount.toLocaleString('en-US'),
       href: '/equipment?status=CALIBRATION_DUE',
       icon: Clock,
       tone: 'text-status-due',
@@ -136,7 +136,7 @@ export function DashboardClient({
     },
     {
       label: 'Overdue',
-      value: summary.overdueCount.toLocaleString(),
+      value: summary.overdueCount.toLocaleString('en-US'),
       href: '/equipment?status=OVERDUE',
       icon: AlertOctagon,
       tone: 'text-status-overdue',
@@ -144,7 +144,7 @@ export function DashboardClient({
     },
     {
       label: 'Under maintenance',
-      value: summary.underMaintenanceCount.toLocaleString(),
+      value: summary.underMaintenanceCount.toLocaleString('en-US'),
       href: '/equipment?status=UNDER_MAINTENANCE',
       icon: Wrench,
       tone: 'text-status-maintenance',
@@ -152,7 +152,7 @@ export function DashboardClient({
     },
     {
       label: 'Out of service',
-      value: summary.outOfServiceCount.toLocaleString(),
+      value: summary.outOfServiceCount.toLocaleString('en-US'),
       href: '/equipment?status=OUT_OF_SERVICE',
       icon: Ban,
       tone: 'text-status-out',
@@ -354,23 +354,30 @@ export function DashboardClient({
               {summary.recentActivity.length === 0 ? (
                 <p className="text-muted py-8 text-center text-sm">No recent activity recorded.</p>
               ) : (
-                <ul className="divide-border max-h-72 divide-y overflow-auto text-sm">
-                  {summary.recentActivity.slice(0, 12).map((act) => (
-                    <li key={act.id} className="flex items-start justify-between gap-3 py-2.5">
-                      <div className="min-w-0">
-                        <span className="text-navy block truncate font-medium">
-                          {act.action.replace(/_/g, ' ')}
+                <div
+                  role="region"
+                  aria-label="Recent activity feed"
+                  tabIndex={0}
+                  className="max-h-72 overflow-auto"
+                >
+                  <ul className="divide-border divide-y text-sm">
+                    {summary.recentActivity.slice(0, 12).map((act) => (
+                      <li key={act.id} className="flex items-start justify-between gap-3 py-2.5">
+                        <div className="min-w-0">
+                          <span className="text-navy block truncate font-medium">
+                            {act.action.replace(/_/g, ' ')}
+                          </span>
+                          <span className="text-muted block truncate text-xs">
+                            {act.actorName} · {act.entityType.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <span className="text-muted shrink-0 text-xs whitespace-nowrap tabular-nums">
+                          {formatDate(new Date(act.occurredAt), timeZone)}
                         </span>
-                        <span className="text-muted block truncate text-xs">
-                          {act.actorName} · {act.entityType.replace(/_/g, ' ')}
-                        </span>
-                      </div>
-                      <span className="text-muted shrink-0 text-xs whitespace-nowrap tabular-nums">
-                        {formatDate(new Date(act.occurredAt), timeZone)}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               )}
             </section>
           </div>

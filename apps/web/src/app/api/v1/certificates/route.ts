@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
 import { listCertificates, uploadCertificate } from '@/server/certificates-service';
+import { getEnv } from '@/server/env';
 import { AppError, defineApiRoute, parseSearchParams } from '@/server/route-guard';
 
 const querySchema = z.object({
@@ -22,6 +23,16 @@ export const GET = defineApiRoute(
 export const POST = defineApiRoute(
   { auth: 'session', permission: 'certificate:upload' },
   async ({ request, session, ipAddress, requestId }) => {
+    const maxBytes = getEnv().UPLOAD_MAX_BYTES;
+    const rawLength = request.headers.get('content-length');
+    if (rawLength) {
+      const contentLength = Number.parseInt(rawLength, 10);
+      // Reject excessively oversized uploads before parsing multipart into memory.
+      if (Number.isFinite(contentLength) && contentLength > maxBytes + 128 * 1024) {
+        throw new AppError('VALIDATION_FAILED', [{ field: 'file', issue: 'file_too_large' }]);
+      }
+    }
+
     let formData: FormData;
     try {
       formData = await request.formData();
@@ -32,6 +43,12 @@ export const POST = defineApiRoute(
     const file = formData.get('file');
     if (!(file instanceof File)) {
       throw new AppError('VALIDATION_FAILED', [{ field: 'file', issue: 'required' }]);
+    }
+    if (file.size <= 0) {
+      throw new AppError('VALIDATION_FAILED', [{ field: 'file', issue: 'empty_file' }]);
+    }
+    if (file.size > maxBytes) {
+      throw new AppError('VALIDATION_FAILED', [{ field: 'file', issue: 'file_too_large' }]);
     }
 
     const rawEquipmentId = formData.get('equipmentId');

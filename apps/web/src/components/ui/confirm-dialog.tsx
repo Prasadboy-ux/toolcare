@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { buttonClasses } from './button';
 
 interface ConfirmDialogProps {
@@ -15,7 +15,7 @@ interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
-/** Confirmation modal built on native <dialog> for Escape handling and focus management. */
+/** Confirmation modal built on native <dialog> with unique useId() accessibility bindings. */
 export function ConfirmDialog({
   open,
   title,
@@ -29,12 +29,13 @@ export function ConfirmDialog({
 }: ConfirmDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const lastClickMsRef = useRef(0);
+  const titleId = useId();
+  const descId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;
     if (open && !dialog.open) {
-      // Reset double-click debounce whenever the dialog opens for a new action.
       lastClickMsRef.current = 0;
       dialog.showModal();
     }
@@ -47,17 +48,20 @@ export function ConfirmDialog({
   return (
     <dialog
       ref={ref}
-      aria-labelledby="confirm-dialog-title"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onCancel();
       }}
       className="sheet border-border m-auto w-[min(28rem,calc(100vw-2rem))] rounded-(--radius-card) border bg-white p-6 text-left shadow-lg"
     >
-      <h2 id="confirm-dialog-title" className="text-navy text-lg font-semibold">
+      <h2 id={titleId} className="text-navy text-lg font-semibold">
         {title}
       </h2>
-      <p className="text-muted mt-2 text-sm">{description}</p>
+      <p id={descId} className="text-muted mt-2 text-sm">
+        {description}
+      </p>
       <div className="mt-6 flex flex-wrap justify-end gap-3">
         <button
           type="button"

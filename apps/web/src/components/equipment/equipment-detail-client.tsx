@@ -1,12 +1,21 @@
 'use client';
 
-import { AlertTriangle, Ban, Download, Pencil, Trash2 } from 'lucide-react';
+import { AlertTriangle, Archive, Ban, Download, Pencil, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
-import { formatCalendarDate, formatDate, type EquipmentStatus } from '@toolcare/domain';
+import { useEffect, useId, useRef, useState } from 'react';
+import {
+  formatCalendarDate,
+  formatDate,
+  type CalibrationWorkflowMode,
+  type EquipmentStatus,
+} from '@toolcare/domain';
+import { EquipmentQrLabel } from '@/components/equipment/equipment-qr-label';
+import { IlacG24Advisor } from '@/components/equipment/ilac-g24-advisor';
 import { buttonClasses } from '@/components/ui/button';
 import { ConfirmDialog } from '@/components/ui/confirm-dialog';
+import { FormField, textareaClasses } from '@/components/ui/form-field';
+import { ReauthDialog } from '@/components/ui/reauth-dialog';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { apiRequest } from '@/lib/api-client';
 
@@ -21,14 +30,24 @@ export interface EquipmentDetailData {
   departmentName: string;
   locationName: string;
   ownerUserName: string | null;
+  custodianUserName: string | null;
+  measurementRange: string | null;
+  resolution: string | null;
+  accuracySpec: string | null;
+  purchaseDate: string | null;
   calibrationRequired: boolean;
   calibrationIntervalDays: number | null;
+  calibrationWorkflowMode: CalibrationWorkflowMode;
+  intervalJustification: string | null;
+  ilacG24ReviewDate: string | null;
   acceptanceCriteria: string;
   lastCalibrationDate: string | null;
   nextDueDate: string | null;
   currentStatus: EquipmentStatus;
   restrictedUse: boolean;
   restrictionText: string | null;
+  retiredAt: string | null;
+  retirementReason: string | null;
   notes: string | null;
   createdAt: string;
   updatedAt: string;
@@ -94,6 +113,12 @@ interface EquipmentDetailClientProps {
 type TabKey =
   'overview' | 'calibrations' | 'maintenance' | 'certificates' | 'history' | 'investigations';
 
+const WORKFLOW_MODE_LABELS: Record<CalibrationWorkflowMode, string> = {
+  OUTSOURCED: 'Outsourced accredited calibration',
+  INTERNAL_CALIBRATION: 'Internal laboratory calibration',
+  HYBRID: 'Hybrid (internal verification + external calibration)',
+};
+
 export function EquipmentDetailClient({
   equipment,
   canUpdate,
@@ -105,48 +130,91 @@ export function EquipmentDetailClient({
 }: EquipmentDetailClientProps) {
   const router = useRouter();
   const [tab, setTab] = useState<TabKey>('overview');
+  const [tabLoading, setTabLoading] = useState(false);
+  const [tabError, setTabError] = useState<string | null>(null);
   const [history, setHistory] = useState<StatusHistoryRow[]>([]);
   const [calibrations, setCalibrations] = useState<CalibrationRow[]>([]);
   const [maintenance, setMaintenance] = useState<MaintenanceRow[]>([]);
   const [certificates, setCertificates] = useState<CertificateRow[]>([]);
   const [investigations, setInvestigations] = useState<InvestigationRow[]>([]);
+
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+
+  const [retireDialogOpen, setRetireDialogOpen] = useState(false);
+  const [retireReason, setRetireReason] = useState('');
+  const [retireReauthOpen, setRetireReauthOpen] = useState(false);
+  const [retiring, setRetiring] = useState(false);
+  const retireRef = useRef<HTMLDialogElement>(null);
+  const retireTitleId = useId();
+
   const [error, setError] = useState<string | null>(null);
+  const tabRefs = useRef<Partial<Record<TabKey, HTMLButtonElement | null>>>({});
 
   useEffect(() => {
+    const dialog = retireRef.current;
+    if (!dialog) return;
+    if (retireDialogOpen && !dialog.open) dialog.showModal();
+    if (!retireDialogOpen && dialog.open) dialog.close();
+  }, [retireDialogOpen]);
+
+  function selectTab(nextTab: TabKey) {
+    setTab(nextTab);
+    setTabError(null);
+    setTabLoading(nextTab !== 'overview');
+  }
+
+  useEffect(() => {
+    if (tab === 'overview') {
+      return;
+    }
+
     let cancelled = false;
+
     if (tab === 'history') {
       void apiRequest<{ data: StatusHistoryRow[] }>(
         `/api/v1/equipment/${equipment.id}/history`,
       ).then((res) => {
-        if (!cancelled && res.ok) setHistory(res.data.data);
+        if (cancelled) return;
+        setTabLoading(false);
+        if (!res.ok) setTabError(res.error.message);
+        else setHistory(res.data.data);
       });
     } else if (tab === 'calibrations') {
       void apiRequest<{ data: CalibrationRow[] }>(
         `/api/v1/equipment/${equipment.id}/calibrations`,
       ).then((res) => {
-        if (!cancelled && res.ok) setCalibrations(res.data.data);
+        if (cancelled) return;
+        setTabLoading(false);
+        if (!res.ok) setTabError(res.error.message);
+        else setCalibrations(res.data.data);
       });
     } else if (tab === 'maintenance') {
       void apiRequest<{ data: MaintenanceRow[] }>(
         `/api/v1/equipment/${equipment.id}/maintenance`,
       ).then((res) => {
-        if (!cancelled && res.ok) setMaintenance(res.data.data);
+        if (cancelled) return;
+        setTabLoading(false);
+        if (!res.ok) setTabError(res.error.message);
+        else setMaintenance(res.data.data);
       });
     } else if (tab === 'certificates') {
       void apiRequest<{ data: CertificateRow[] }>(
         `/api/v1/certificates?equipmentId=${equipment.id}`,
       ).then((res) => {
-        if (!cancelled && res.ok) setCertificates(res.data.data);
+        if (cancelled) return;
+        setTabLoading(false);
+        if (!res.ok) setTabError(res.error.message);
+        else setCertificates(res.data.data);
       });
     } else if (tab === 'investigations' && canReadInvestigations) {
       void apiRequest<{ data: (InvestigationRow & { equipmentId: string })[] }>(
         '/api/v1/investigations',
       ).then((res) => {
-        if (!cancelled && res.ok) {
-          setInvestigations(res.data.data.filter((r) => r.equipmentId === equipment.id));
-        }
+        if (cancelled) return;
+        setTabLoading(false);
+        if (!res.ok) setTabError(res.error.message);
+        else setInvestigations(res.data.data.filter((r) => r.equipmentId === equipment.id));
       });
     }
     return () => {
@@ -168,6 +236,24 @@ export function EquipmentDetailClient({
     router.refresh();
   }
 
+  async function executeRetire() {
+    setRetiring(true);
+    setError(null);
+    const res = await apiRequest(`/api/v1/equipment/${equipment.id}/retire`, {
+      method: 'POST',
+      body: { reason: retireReason.trim() },
+    });
+    setRetiring(false);
+    setRetireReauthOpen(false);
+    setRetireDialogOpen(false);
+    if (!res.ok) {
+      setError(res.error.message);
+      return;
+    }
+    setRetireReason('');
+    router.refresh();
+  }
+
   const tabs: { key: TabKey; label: string }[] = [
     { key: 'overview', label: 'Overview' },
     { key: 'calibrations', label: 'Calibration history' },
@@ -176,6 +262,20 @@ export function EquipmentDetailClient({
     { key: 'history', label: 'Status history' },
     ...(canReadInvestigations ? [{ key: 'investigations' as const, label: 'Investigations' }] : []),
   ];
+
+  function handleTabKeyDown(event: React.KeyboardEvent, idx: number) {
+    let nextIdx: number | null = null;
+    if (event.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+    else if (event.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+    else if (event.key === 'Home') nextIdx = 0;
+    else if (event.key === 'End') nextIdx = tabs.length - 1;
+    if (nextIdx === null) return;
+    event.preventDefault();
+    const target = tabs[nextIdx];
+    if (!target) return;
+    selectTab(target.key);
+    tabRefs.current[target.key]?.focus();
+  }
 
   return (
     <div className="flex flex-col gap-5">
@@ -193,7 +293,7 @@ export function EquipmentDetailClient({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {canRecordCalibration ? (
+          {canRecordCalibration && !equipment.retiredAt ? (
             <Link
               href={`/equipment/${equipment.id}/calibrations/new`}
               className={buttonClasses('primary')}
@@ -201,7 +301,7 @@ export function EquipmentDetailClient({
               Record calibration
             </Link>
           ) : null}
-          {canCreateMaintenance ? (
+          {canCreateMaintenance && !equipment.retiredAt ? (
             <Link
               href={`/equipment/${equipment.id}/maintenance/new`}
               className={buttonClasses('secondary')}
@@ -214,6 +314,16 @@ export function EquipmentDetailClient({
               <Pencil size={15} aria-hidden="true" />
               Edit
             </Link>
+          ) : null}
+          {canDelete && !equipment.retiredAt ? (
+            <button
+              type="button"
+              onClick={() => setRetireDialogOpen(true)}
+              className={buttonClasses('secondary')}
+            >
+              <Archive size={15} aria-hidden="true" />
+              Retire
+            </button>
           ) : null}
           {canDelete ? (
             <button
@@ -228,7 +338,22 @@ export function EquipmentDetailClient({
         </div>
       </div>
 
-      {equipment.currentStatus === 'OUT_OF_SERVICE' ? (
+      {equipment.retiredAt ? (
+        <div
+          role="alert"
+          className="bg-status-out-bg text-status-out flex items-start gap-3 rounded-(--radius-card) border border-current/20 p-4 text-sm font-medium"
+        >
+          <Archive size={18} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <div>
+            <strong>
+              Retired instrument ({formatDate(new Date(equipment.retiredAt), timeZone)}):
+            </strong>{' '}
+            {equipment.retirementReason ?? 'Withdrawn from active calibration inventory.'}
+          </div>
+        </div>
+      ) : null}
+
+      {equipment.currentStatus === 'OUT_OF_SERVICE' && !equipment.retiredAt ? (
         <div
           role="alert"
           className="bg-status-out-bg text-status-out flex items-start gap-3 rounded-(--radius-card) border border-current/20 p-4 text-sm font-medium"
@@ -265,17 +390,24 @@ export function EquipmentDetailClient({
         aria-label="Equipment sections"
         className="border-border flex gap-1 overflow-x-auto border-b"
       >
-        {tabs.map((t) => (
+        {tabs.map((t, idx) => (
           <button
             key={t.key}
+            ref={(el) => {
+              tabRefs.current[t.key] = el;
+            }}
+            id={`tab-${t.key}`}
             role="tab"
             type="button"
+            tabIndex={tab === t.key ? 0 : -1}
+            aria-controls={`panel-${t.key}`}
             aria-selected={tab === t.key}
-            onClick={() => setTab(t.key)}
-            className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition-colors ${
+            onClick={() => selectTab(t.key)}
+            onKeyDown={(e) => handleTabKeyDown(e, idx)}
+            className={`border-b-2 px-4 py-2.5 text-sm font-medium whitespace-nowrap transition-colors duration-150 ${
               tab === t.key
                 ? 'border-royal text-royal-strong'
-                : 'border-transparent text-muted hover:text-navy'
+                : 'text-muted hover:text-navy border-transparent'
             }`}
           >
             {t.label}
@@ -284,58 +416,127 @@ export function EquipmentDetailClient({
       </div>
 
       {tab === 'overview' ? (
-        <div className="border-border shadow-card grid gap-6 rounded-(--radius-card) border bg-white p-6 md:grid-cols-2">
-          <dl className="grid grid-cols-[150px_1fr] gap-y-3 text-sm">
-            <dt className="text-muted">Category</dt>
-            <dd className="text-navy font-medium">{equipment.categoryName}</dd>
-            <dt className="text-muted">Manufacturer</dt>
-            <dd className="text-navy font-medium">{equipment.manufacturer}</dd>
-            <dt className="text-muted">Model</dt>
-            <dd className="text-navy font-medium">{equipment.model}</dd>
-            <dt className="text-muted">Serial number</dt>
-            <dd className="text-navy font-mono text-xs font-medium">{equipment.serialNumber}</dd>
-            <dt className="text-muted">Owner</dt>
-            <dd className="text-navy font-medium">{equipment.ownerUserName ?? '—'}</dd>
-          </dl>
-          <dl className="grid grid-cols-[150px_1fr] gap-y-3 text-sm">
-            <dt className="text-muted">Calibration required</dt>
-            <dd className="text-navy font-medium">
-              {equipment.calibrationRequired ? 'Yes' : 'No'}
-            </dd>
-            <dt className="text-muted">Interval</dt>
-            <dd className="text-navy font-medium">
-              {equipment.calibrationIntervalDays
-                ? `${equipment.calibrationIntervalDays} days`
-                : '—'}
-            </dd>
-            <dt className="text-muted">Last calibrated</dt>
-            <dd className="text-navy font-medium">
-              {equipment.lastCalibrationDate
-                ? formatCalendarDate(equipment.lastCalibrationDate)
-                : '—'}
-            </dd>
-            <dt className="text-muted">Next due date</dt>
-            <dd className="text-navy font-medium">
-              {equipment.nextDueDate ? formatCalendarDate(equipment.nextDueDate) : '—'}
-            </dd>
-          </dl>
-          <div className="md:col-span-2">
-            <h2 className="text-navy mb-1 text-sm font-semibold">Acceptance criteria</h2>
-            <p className="text-navy bg-bg rounded-lg p-3 text-sm whitespace-pre-wrap">
-              {equipment.acceptanceCriteria}
-            </p>
-          </div>
-          {equipment.notes ? (
+        <div
+          id="panel-overview"
+          role="tabpanel"
+          aria-labelledby="tab-overview"
+          className="flex flex-col gap-5"
+        >
+          <div className="border-border shadow-card grid gap-6 rounded-(--radius-card) border bg-white p-6 md:grid-cols-2">
+            <dl className="grid grid-cols-[160px_1fr] gap-y-3 text-sm">
+              <dt className="text-muted">Category</dt>
+              <dd className="text-navy font-medium">{equipment.categoryName}</dd>
+              <dt className="text-muted">Manufacturer</dt>
+              <dd className="text-navy font-medium">{equipment.manufacturer}</dd>
+              <dt className="text-muted">Model</dt>
+              <dd className="text-navy font-medium">{equipment.model}</dd>
+              <dt className="text-muted">Serial number</dt>
+              <dd className="text-navy font-mono text-xs font-medium">{equipment.serialNumber}</dd>
+              <dt className="text-muted">Owner / Custodian</dt>
+              <dd className="text-navy font-medium">
+                {equipment.ownerUserName ?? '—'} / {equipment.custodianUserName ?? '—'}
+              </dd>
+              <dt className="text-muted">Measurement range</dt>
+              <dd className="text-navy font-medium">{equipment.measurementRange ?? '—'}</dd>
+              <dt className="text-muted">Resolution</dt>
+              <dd className="text-navy font-medium">{equipment.resolution ?? '—'}</dd>
+              <dt className="text-muted">Accuracy spec</dt>
+              <dd className="text-navy font-medium">{equipment.accuracySpec ?? '—'}</dd>
+            </dl>
+            <dl className="grid grid-cols-[160px_1fr] gap-y-3 text-sm">
+              <dt className="text-muted">Calibration required</dt>
+              <dd className="text-navy font-medium">
+                {equipment.calibrationRequired ? 'Yes' : 'No'}
+              </dd>
+              <dt className="text-muted">Workflow mode</dt>
+              <dd className="text-navy font-medium">
+                {WORKFLOW_MODE_LABELS[equipment.calibrationWorkflowMode]}
+              </dd>
+              <dt className="text-muted">Interval</dt>
+              <dd className="text-navy font-medium tabular-nums">
+                {equipment.calibrationIntervalDays
+                  ? `${equipment.calibrationIntervalDays.toLocaleString('en-US')} days`
+                  : '—'}
+              </dd>
+              <dt className="text-muted">Purchase date</dt>
+              <dd className="text-navy font-medium">
+                {equipment.purchaseDate ? formatCalendarDate(equipment.purchaseDate) : '—'}
+              </dd>
+              <dt className="text-muted">Last calibrated</dt>
+              <dd className="text-navy font-medium">
+                {equipment.lastCalibrationDate
+                  ? formatCalendarDate(equipment.lastCalibrationDate)
+                  : '—'}
+              </dd>
+              <dt className="text-muted">Next due date</dt>
+              <dd className="text-navy font-medium">
+                {equipment.nextDueDate ? formatCalendarDate(equipment.nextDueDate) : '—'}
+              </dd>
+            </dl>
             <div className="md:col-span-2">
-              <h2 className="text-navy mb-1 text-sm font-semibold">Notes</h2>
-              <p className="text-muted text-sm whitespace-pre-wrap">{equipment.notes}</p>
+              <h2 className="text-navy mb-1 text-sm font-semibold">Acceptance criteria</h2>
+              <p className="text-navy bg-bg rounded-lg p-3 text-sm whitespace-pre-wrap">
+                {equipment.acceptanceCriteria}
+              </p>
             </div>
-          ) : null}
+            {equipment.notes ? (
+              <div className="md:col-span-2">
+                <h2 className="text-navy mb-1 text-sm font-semibold">Notes</h2>
+                <p className="text-muted text-sm whitespace-pre-wrap">{equipment.notes}</p>
+              </div>
+            ) : null}
+          </div>
+
+          <div className="grid gap-5 lg:grid-cols-2">
+            <EquipmentQrLabel
+              equipmentId={equipment.id}
+              equipmentCode={equipment.equipmentCode}
+              name={equipment.name}
+              serialNumber={equipment.serialNumber}
+              lastCalibrationDate={equipment.lastCalibrationDate}
+              nextDueDate={equipment.nextDueDate}
+              currentStatus={equipment.currentStatus}
+              restrictedUse={equipment.restrictedUse}
+            />
+            {equipment.calibrationRequired ? <IlacG24Advisor equipmentId={equipment.id} /> : null}
+          </div>
         </div>
       ) : null}
 
-      {tab === 'calibrations' ? (
-        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      {tab !== 'overview' && tabLoading ? (
+        <div
+          id={`panel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${tab}`}
+          className="border-border shadow-card animate-pulse space-y-3 rounded-(--radius-card) border bg-white p-6"
+          aria-busy="true"
+        >
+          <div className="bg-bg h-5 w-40 rounded" />
+          <div className="bg-bg h-10 w-full rounded" />
+          <div className="bg-bg h-10 w-full rounded" />
+        </div>
+      ) : null}
+
+      {tab !== 'overview' && !tabLoading && tabError ? (
+        <div
+          id={`panel-${tab}`}
+          role="tabpanel"
+          aria-labelledby={`tab-${tab}`}
+          className="border-border rounded-(--radius-card) border bg-white p-6"
+        >
+          <p role="alert" className="text-status-overdue text-sm font-medium">
+            {tabError}
+          </p>
+        </div>
+      ) : null}
+
+      {tab === 'calibrations' && !tabLoading && !tabError ? (
+        <div
+          id="panel-calibrations"
+          role="tabpanel"
+          aria-labelledby="tab-calibrations"
+          className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        >
           <table className="w-full text-left text-sm">
             <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
               <tr>
@@ -400,8 +601,13 @@ export function EquipmentDetailClient({
         </div>
       ) : null}
 
-      {tab === 'maintenance' ? (
-        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      {tab === 'maintenance' && !tabLoading && !tabError ? (
+        <div
+          id="panel-maintenance"
+          role="tabpanel"
+          aria-labelledby="tab-maintenance"
+          className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        >
           <table className="w-full text-left text-sm">
             <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
               <tr>
@@ -446,8 +652,13 @@ export function EquipmentDetailClient({
         </div>
       ) : null}
 
-      {tab === 'certificates' ? (
-        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      {tab === 'certificates' && !tabLoading && !tabError ? (
+        <div
+          id="panel-certificates"
+          role="tabpanel"
+          aria-labelledby="tab-certificates"
+          className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        >
           <table className="w-full text-left text-sm">
             <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
               <tr>
@@ -468,8 +679,8 @@ export function EquipmentDetailClient({
                 certificates.map((cert) => (
                   <tr key={cert.id}>
                     <td className="text-navy px-4 py-3 font-medium">{cert.originalFilename}</td>
-                    <td className="text-muted px-4 py-3">
-                      {Math.max(1, Math.round(cert.sizeBytes / 1024))} KB
+                    <td className="text-muted px-4 py-3 tabular-nums">
+                      {Math.max(1, Math.round(cert.sizeBytes / 1024)).toLocaleString('en-US')} KB
                     </td>
                     <td className="text-muted px-4 py-3 whitespace-nowrap">
                       {formatDate(new Date(cert.uploadedAt), timeZone)}
@@ -491,8 +702,13 @@ export function EquipmentDetailClient({
         </div>
       ) : null}
 
-      {tab === 'history' ? (
-        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      {tab === 'history' && !tabLoading && !tabError ? (
+        <div
+          id="panel-history"
+          role="tabpanel"
+          aria-labelledby="tab-history"
+          className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        >
           <table className="w-full text-left text-sm">
             <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
               <tr>
@@ -532,8 +748,13 @@ export function EquipmentDetailClient({
         </div>
       ) : null}
 
-      {tab === 'investigations' && canReadInvestigations ? (
-        <div className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white">
+      {tab === 'investigations' && canReadInvestigations && !tabLoading && !tabError ? (
+        <div
+          id="panel-investigations"
+          role="tabpanel"
+          aria-labelledby="tab-investigations"
+          className="border-border shadow-card overflow-x-auto rounded-(--radius-card) border bg-white"
+        >
           <table className="w-full text-left text-sm">
             <thead className="border-border bg-bg text-muted border-b text-xs uppercase">
               <tr>
@@ -573,6 +794,64 @@ export function EquipmentDetailClient({
           </table>
         </div>
       ) : null}
+
+      <dialog
+        ref={retireRef}
+        aria-labelledby={retireTitleId}
+        onCancel={(event) => {
+          event.preventDefault();
+          if (!retiring) setRetireDialogOpen(false);
+        }}
+        className="sheet border-border m-auto w-[min(28rem,calc(100vw-2rem))] rounded-(--radius-card) border bg-white p-6 text-left shadow-lg"
+      >
+        <h2 id={retireTitleId} className="text-navy text-lg font-semibold">
+          Retire equipment {equipment.equipmentCode}?
+        </h2>
+        <p className="text-muted mt-1 text-sm">
+          Places the instrument Out of Service permanently in inventory history while preserving all
+          calibration and traceability records.
+        </p>
+        <div className="mt-4">
+          <FormField id="retire-reason" label="Retirement reason" required>
+            <textarea
+              id="retire-reason"
+              value={retireReason}
+              onChange={(e) => setRetireReason(e.target.value)}
+              placeholder="Document decommissioning justification (minimum 5 characters)…"
+              className={textareaClasses}
+              required
+            />
+          </FormField>
+        </div>
+        <div className="mt-5 flex justify-end gap-3">
+          <button
+            type="button"
+            disabled={retiring}
+            onClick={() => setRetireDialogOpen(false)}
+            className={buttonClasses('secondary')}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={retiring || retireReason.trim().length < 5}
+            onClick={() => {
+              setRetireDialogOpen(false);
+              setRetireReauthOpen(true);
+            }}
+            className={buttonClasses('destructive')}
+          >
+            Continue to verification
+          </button>
+        </div>
+      </dialog>
+
+      <ReauthDialog
+        open={retireReauthOpen}
+        actionLabel={`retire instrument ${equipment.equipmentCode}`}
+        onVerified={executeRetire}
+        onCancel={() => setRetireReauthOpen(false)}
+      />
 
       <ConfirmDialog
         open={confirmOpen}

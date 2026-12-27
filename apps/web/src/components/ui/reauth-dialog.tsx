@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { apiRequest } from '@/lib/api-client';
 import { buttonClasses } from './button';
 import { FormField, inputClasses } from './form-field';
@@ -14,13 +14,14 @@ interface ReauthDialogProps {
 
 /**
  * Step-up re-authentication modal (AUTHENTICATION_AUTHORIZATION.md §2.5, D-04).
- * Triggered whenever a sensitive endpoint returns 403 REAUTH_REQUIRED.
+ * Uses unique useId() IDs so multiple modals never clash.
  */
 export function ReauthDialog({ open, actionLabel, onVerified, onCancel }: ReauthDialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
+  const titleId = useId();
 
   useEffect(() => {
     const dialog = ref.current;
@@ -47,7 +48,11 @@ export function ReauthDialog({ open, actionLabel, onVerified, onCancel }: Reauth
     });
     setBusy(false);
     if (!res.ok) {
-      setError('Invalid credentials.');
+      setError(
+        res.error.code === 'RATE_LIMITED'
+          ? 'Too many attempts. Wait a moment and try again.'
+          : 'Invalid credentials.',
+      );
       return;
     }
     setPassword('');
@@ -57,14 +62,14 @@ export function ReauthDialog({ open, actionLabel, onVerified, onCancel }: Reauth
   return (
     <dialog
       ref={ref}
-      aria-labelledby="reauth-dialog-title"
+      aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onCancel();
       }}
       className="sheet border-border m-auto w-[min(26rem,calc(100vw-2rem))] rounded-(--radius-card) border bg-white p-6 text-left shadow-lg"
     >
-      <h2 id="reauth-dialog-title" className="text-navy text-lg font-semibold">
+      <h2 id={titleId} className="text-navy text-lg font-semibold">
         Confirm your password
       </h2>
       <p className="text-muted mt-1 text-sm">

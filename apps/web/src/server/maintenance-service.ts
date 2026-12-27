@@ -1,10 +1,12 @@
-import { newUuidV7 } from '@toolcare/domain';
+import { newUuidV7, todayInTimeZone } from '@toolcare/domain';
 import type { Prisma, PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { recomputeEquipmentStatus } from './calibration-service';
 import { getDb } from './db';
+import { getEnv } from './env';
 import { dateOnlyToIso, isoToDateOnly } from './equipment-service';
 import type { AuditActor } from './master-data-service';
+import { queueNotificationIfAbsent } from './notifications-service';
 import { AppError } from './route-guard';
 
 /**
@@ -117,21 +119,34 @@ export async function createMaintenanceRecord(
   },
   db: PrismaClient = getDb(),
 ): Promise<MaintenanceRecordDto> {
-  const equipment = await db.equipment.findFirst({ where: { id: equipmentId, deletedAt: null } });
+  const equipment = await db.equipment.findFirst({
+    where: { id: equipmentId, deletedAt: null },
+    include: { department: { select: { headUserId: true } } },
+  });
   if (!equipment) throw new AppError('NOT_FOUND');
 
+  let bindUnassignedCert = false;
   if (input.certificateId) {
     const cert = await db.certificate.findFirst({
       where: { id: input.certificateId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, equipmentId: true },
     });
     if (!cert) {
       throw new AppError('VALIDATION_FAILED', [{ field: 'certificateId', issue: 'not_found' }]);
     }
+    if (cert.equipmentId !== null && cert.equipmentId !== equipmentId) {
+      throw new AppError('VALIDATION_FAILED', [
+        { field: 'certificateId', issue: 'certificate_belongs_to_other_equipment' },
+      ]);
+    }
+    bindUnassignedCert = cert.equipmentId === null;
   }
 
   const createdId = await db.$transaction(async (tx) => {
     const id = newUuidV7();
+    if (bindUnassignedCert && input.certificateId) {
+      await tx.certificate.update({ where: { id: input.certificateId }, data: { equipmentId } });
+    }
     await tx.maintenanceRecord.create({
       data: {
         id,
@@ -167,6 +182,22 @@ export async function createMaintenanceRecord(
         reason: 'CORRECTIVE_MAINTENANCE_OPENED',
         actorUserId: actor.id,
       });
+      const headId = equipment.department.headUserId;
+      if (headId) {
+        const now = new Date();
+        const todayLocal = todayInTimeZone(now, getEnv().APP_TIME_ZONE);
+        await queueNotificationIfAbsent(tx, {
+          recipientUserId: headId,
+          eventType: 'MAINTENANCE_OPEN',
+          entityType: 'maintenance_record',
+          entityId: id,
+          title: `Open corrective maintenance: ${equipment.equipmentCode}`,
+          body: `Maintenance "${input.title.trim()}" is open on ${equipment.name} (${equipment.equipmentCode}).`,
+          channel: 'IN_APP',
+          dedupeKey: `MAINTENANCE_OPEN:${id}:${headId}:${todayLocal}`,
+          now,
+        });
+      }
     }
     return id;
   });
@@ -195,17 +226,30 @@ export async function updateMaintenanceRecord(
     ]);
   }
 
+  let bindOnUpdate = false;
   if (input.certificateId) {
     const cert = await db.certificate.findFirst({
       where: { id: input.certificateId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, equipmentId: true },
     });
     if (!cert) {
       throw new AppError('VALIDATION_FAILED', [{ field: 'certificateId', issue: 'not_found' }]);
     }
+    if (cert.equipmentId !== null && cert.equipmentId !== current.equipmentId) {
+      throw new AppError('VALIDATION_FAILED', [
+        { field: 'certificateId', issue: 'certificate_belongs_to_other_equipment' },
+      ]);
+    }
+    bindOnUpdate = cert.equipmentId === null;
   }
 
   await db.$transaction(async (tx) => {
+    if (bindOnUpdate && input.certificateId) {
+      await tx.certificate.update({
+        where: { id: input.certificateId },
+        data: { equipmentId: current.equipmentId },
+      });
+    }
     await tx.maintenanceRecord.update({
       where: { id },
       data: {
@@ -259,17 +303,30 @@ export async function completeMaintenanceRecord(
       { field: 'completedOn', issue: 'must_be_on_or_after_started_on' },
     ]);
   }
+  let bindOnComplete = false;
   if (input.certificateId) {
     const cert = await db.certificate.findFirst({
       where: { id: input.certificateId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, equipmentId: true },
     });
     if (!cert) {
       throw new AppError('VALIDATION_FAILED', [{ field: 'certificateId', issue: 'not_found' }]);
     }
+    if (cert.equipmentId !== null && cert.equipmentId !== current.equipmentId) {
+      throw new AppError('VALIDATION_FAILED', [
+        { field: 'certificateId', issue: 'certificate_belongs_to_other_equipment' },
+      ]);
+    }
+    bindOnComplete = cert.equipmentId === null;
   }
 
   await db.$transaction(async (tx) => {
+    if (bindOnComplete && input.certificateId) {
+      await tx.certificate.update({
+        where: { id: input.certificateId },
+        data: { equipmentId: current.equipmentId },
+      });
+    }
     await tx.maintenanceRecord.update({
       where: { id },
       data: {

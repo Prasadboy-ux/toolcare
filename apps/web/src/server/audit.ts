@@ -1,4 +1,6 @@
+import { isIP } from 'node:net';
 import type { Prisma } from '@toolcare/db';
+import { getEnv } from './env';
 
 /**
  * Transactional audit logger (AUDIT_LOG_DESIGN.md §4–§5, §8, AC-AUD-01, AC-AUD-02).
@@ -41,12 +43,32 @@ export interface AuditEntry {
 
 export type AuditTxClient = Pick<Prisma.TransactionClient, 'auditLog'>;
 
-const IPV4_OR_IPV6 = /^[0-9a-fA-F:.]{2,45}$/;
+function cleanIpCandidate(raw: string): string | null {
+  let trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase().startsWith('::ffff:')) {
+    const v4Candidate = trimmed.slice(7);
+    if (isIP(v4Candidate) === 4) {
+      trimmed = v4Candidate;
+    }
+  }
+  return isIP(trimmed) !== 0 ? trimmed.slice(0, 45) : null;
+}
 
-export function normalizeClientIp(raw: string | null | undefined): string | null {
+export function normalizeClientIp(
+  raw: string | null | undefined,
+  options: { readonly trustedHops?: number } = {},
+): string | null {
   if (!raw) return null;
-  const first = raw.split(',')[0]?.trim() ?? '';
-  return IPV4_OR_IPV6.test(first) ? first : null;
+  const parts = raw
+    .split(',')
+    .map((segment) => cleanIpCandidate(segment))
+    .filter((segment): segment is string => segment !== null);
+  if (parts.length === 0) return null;
+  // Walk backwards from trusted reverse-proxy boundary to block leftmost XFF spoofing.
+  const hops = Math.max(1, options.trustedHops ?? 1);
+  const index = Math.max(0, parts.length - hops);
+  return parts[index] ?? null;
 }
 
 export async function writeAuditLog(tx: AuditTxClient, entry: AuditEntry): Promise<void> {
@@ -65,6 +87,19 @@ export async function writeAuditLog(tx: AuditTxClient, entry: AuditEntry): Promi
   });
 }
 
-export function clientIpFromHeaders(headers: Headers): string | null {
-  return normalizeClientIp(headers.get('x-forwarded-for') ?? headers.get('x-real-ip'));
+/**
+ * Extracts client IP strictly according to `TRUST_PROXY` and `TRUSTED_PROXY_HOPS`.
+ * When `TRUST_PROXY` is false, forwarded headers are ignored to prevent client spoofing.
+ */
+export function clientIpFromHeaders(
+  headers: Headers,
+  overrideConfig?: { readonly trustProxy?: boolean; readonly trustedHops?: number },
+): string | null {
+  const env = overrideConfig === undefined ? getEnv() : null;
+  const trustProxy = overrideConfig?.trustProxy ?? env?.TRUST_PROXY ?? false;
+  if (!trustProxy) return null;
+  const trustedHops = overrideConfig?.trustedHops ?? env?.TRUSTED_PROXY_HOPS ?? 1;
+  return normalizeClientIp(headers.get('x-forwarded-for') ?? headers.get('x-real-ip'), {
+    trustedHops,
+  });
 }

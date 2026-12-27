@@ -2,6 +2,7 @@
 
 import clsx from 'clsx';
 import { AlertCircle } from 'lucide-react';
+import { cloneElement, isValidElement } from 'react';
 
 interface FormFieldProps {
   id: string;
@@ -13,7 +14,9 @@ interface FormFieldProps {
   className?: string;
 }
 
-/** Accessible labeled form field wrapper (UI_UX_GUIDELINES.md §5, §9, strict 4 px spacing grid). */
+const DIRECT_CONTROL_TAGS = new Set(['input', 'select', 'textarea']);
+
+/** Accessible labeled form field wrapper with automatic aria-describedby & aria-invalid binding. */
 export function FormField({
   id,
   label,
@@ -23,6 +26,24 @@ export function FormField({
   children,
   className,
 }: FormFieldProps) {
+  const describedBy = error ? `${id}-error` : helper ? `${id}-helper` : undefined;
+  let enhancedChild = children;
+  if (
+    isValidElement<Record<string, unknown>>(children) &&
+    typeof children.type === 'string' &&
+    DIRECT_CONTROL_TAGS.has(children.type)
+  ) {
+    const existingDesc =
+      typeof children.props['aria-describedby'] === 'string'
+        ? children.props['aria-describedby']
+        : undefined;
+    const combinedDesc = [existingDesc, describedBy].filter(Boolean).join(' ') || undefined;
+    enhancedChild = cloneElement(children, {
+      ...(error ? { 'aria-invalid': true } : {}),
+      ...(combinedDesc ? { 'aria-describedby': combinedDesc } : {}),
+    });
+  }
+
   return (
     <div className={clsx('flex flex-col gap-2', className)}>
       <label htmlFor={id} className="text-navy text-sm font-medium">
@@ -33,7 +54,7 @@ export function FormField({
           </span>
         ) : null}
       </label>
-      {children}
+      {enhancedChild}
       {error ? (
         <p
           id={`${id}-error`}

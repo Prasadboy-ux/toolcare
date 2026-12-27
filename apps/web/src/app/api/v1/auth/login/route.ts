@@ -10,7 +10,7 @@ const loginSchema = z.object({
 });
 
 export const POST = defineApiRoute(
-  { auth: 'public' },
+  { auth: 'public', requireCsrf: true },
   async ({ request, requestId, ipAddress }) => {
     const body = await parseJsonBody(request, loginSchema);
     const result = await loginWithCredentials({
@@ -22,7 +22,10 @@ export const POST = defineApiRoute(
     });
 
     if (!result.ok) {
-      return apiErrorResponse('INVALID_CREDENTIALS', requestId);
+      return apiErrorResponse(
+        result.code === 'RATE_LIMITED' ? 'RATE_LIMITED' : 'INVALID_CREDENTIALS',
+        requestId,
+      );
     }
 
     return Response.json(

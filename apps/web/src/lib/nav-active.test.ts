@@ -18,4 +18,11 @@ describe('isActivePath', () => {
     expect(isActivePath('/', '/')).toBe(true);
     expect(isActivePath('/dashboard', '/')).toBe(false);
   });
+
+  it('supports exact matching for parent overview routes alongside sibling sub-routes', () => {
+    expect(isActivePath('/admin', '/admin', true)).toBe(true);
+    expect(isActivePath('/admin/users', '/admin', true)).toBe(false);
+    expect(isActivePath('/documents', '/documents', true)).toBe(true);
+    expect(isActivePath('/documents/controlled', '/documents', true)).toBe(false);
+  });
 });

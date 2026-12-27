@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { CALIBRATION_WORKFLOW_MODES, type CalibrationWorkflowMode } from '@toolcare/domain';
 import { buttonClasses } from '@/components/ui/button';
 import {
   FormField,
@@ -16,7 +17,7 @@ interface Option {
   name: string;
 }
 
-interface EquipmentFormValues {
+export interface EquipmentFormValues {
   id?: string;
   equipmentCode: string;
   name: string;
@@ -26,8 +27,15 @@ interface EquipmentFormValues {
   serialNumber: string;
   departmentId: string;
   locationId: string;
+  measurementRange: string;
+  resolution: string;
+  accuracySpec: string;
+  purchaseDate: string;
   calibrationRequired: boolean;
   calibrationIntervalDays: string;
+  calibrationWorkflowMode: CalibrationWorkflowMode;
+  intervalJustification: string;
+  ilacG24ReviewDate: string;
   acceptanceCriteria: string;
   notes: string;
 }
@@ -46,8 +54,15 @@ export function EquipmentFormClient({ initial }: { initial?: EquipmentFormValues
       serialNumber: '',
       departmentId: '',
       locationId: '',
+      measurementRange: '',
+      resolution: '',
+      accuracySpec: '',
+      purchaseDate: '',
       calibrationRequired: true,
       calibrationIntervalDays: '365',
+      calibrationWorkflowMode: 'OUTSOURCED',
+      intervalJustification: '',
+      ilacG24ReviewDate: '',
       acceptanceCriteria: '',
       notes: '',
     },
@@ -113,8 +128,15 @@ export function EquipmentFormClient({ initial }: { initial?: EquipmentFormValues
       serialNumber: values.serialNumber.trim(),
       departmentId: values.departmentId,
       locationId: values.locationId,
+      measurementRange: values.measurementRange.trim() || null,
+      resolution: values.resolution.trim() || null,
+      accuracySpec: values.accuracySpec.trim() || null,
+      purchaseDate: values.purchaseDate.trim() || null,
       calibrationRequired: values.calibrationRequired,
       calibrationIntervalDays: interval,
+      calibrationWorkflowMode: values.calibrationWorkflowMode,
+      intervalJustification: values.intervalJustification.trim() || null,
+      ilacG24ReviewDate: values.ilacG24ReviewDate.trim() || null,
       acceptanceCriteria: values.acceptanceCriteria.trim(),
       notes: values.notes.trim() || null,
     };
@@ -142,7 +164,7 @@ export function EquipmentFormClient({ initial }: { initial?: EquipmentFormValues
     <form
       onSubmit={(e) => void handleSubmit(e)}
       noValidate
-      className="border-border shadow-card flex max-w-3xl flex-col gap-5 rounded-(--radius-card) border bg-white p-6"
+      className="border-border shadow-card flex max-w-4xl flex-col gap-5 rounded-(--radius-card) border bg-white p-6"
     >
       {error ? (
         <p role="alert" className="text-status-overdue text-sm font-medium">
@@ -259,30 +281,121 @@ export function EquipmentFormClient({ initial }: { initial?: EquipmentFormValues
             ))}
           </select>
         </FormField>
+
+        <FormField id="eq-range" label="Measurement range (ISO 6.4)">
+          <input
+            id="eq-range"
+            type="text"
+            value={values.measurementRange}
+            onChange={(e) => update('measurementRange', e.target.value)}
+            placeholder="e.g. 0 to 150 mm"
+            className={inputClasses}
+          />
+        </FormField>
+
+        <FormField id="eq-resolution" label="Resolution / Scale division">
+          <input
+            id="eq-resolution"
+            type="text"
+            value={values.resolution}
+            onChange={(e) => update('resolution', e.target.value)}
+            placeholder="e.g. 0.01 mm"
+            className={inputClasses}
+          />
+        </FormField>
+
+        <FormField id="eq-accuracy" label="Accuracy specification">
+          <input
+            id="eq-accuracy"
+            type="text"
+            value={values.accuracySpec}
+            onChange={(e) => update('accuracySpec', e.target.value)}
+            placeholder="e.g. ±0.02 mm"
+            className={inputClasses}
+          />
+        </FormField>
+
+        <FormField id="eq-purchase-date" label="Commissioning / Purchase date">
+          <input
+            id="eq-purchase-date"
+            type="date"
+            value={values.purchaseDate}
+            onChange={(e) => update('purchaseDate', e.target.value)}
+            className={inputClasses}
+          />
+        </FormField>
       </div>
 
-      <div className="flex flex-wrap items-center gap-6">
-        <label className="text-navy flex items-center gap-2 text-sm font-medium">
-          <input
-            type="checkbox"
-            checked={values.calibrationRequired}
-            onChange={(e) => update('calibrationRequired', e.target.checked)}
-            className="size-4 accent-royal"
-          />
-          Calibration required
-        </label>
+      <div className="border-border bg-bg/40 flex flex-col gap-4 rounded-lg border p-4">
+        <div className="flex flex-wrap items-center gap-6">
+          <label className="text-navy flex items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={values.calibrationRequired}
+              onChange={(e) => update('calibrationRequired', e.target.checked)}
+              className="size-4 accent-royal"
+            />
+            Calibration required
+          </label>
+
+          {values.calibrationRequired ? (
+            <>
+              <FormField id="eq-interval" label="Calibration interval (days)" required>
+                <input
+                  id="eq-interval"
+                  type="number"
+                  min={1}
+                  max={3650}
+                  value={values.calibrationIntervalDays}
+                  onChange={(e) => update('calibrationIntervalDays', e.target.value)}
+                  className={`${inputClasses} max-w-40`}
+                  required
+                />
+              </FormField>
+
+              <FormField id="eq-workflow-mode" label="Calibration workflow mode">
+                <select
+                  id="eq-workflow-mode"
+                  value={values.calibrationWorkflowMode}
+                  onChange={(e) =>
+                    update('calibrationWorkflowMode', e.target.value as CalibrationWorkflowMode)
+                  }
+                  className={selectClasses}
+                >
+                  {CALIBRATION_WORKFLOW_MODES.map((m) => (
+                    <option key={m} value={m}>
+                      {m.replace(/_/g, ' ')}
+                    </option>
+                  ))}
+                </select>
+              </FormField>
+
+              <FormField id="eq-g24-date" label="ILAC G24 review date">
+                <input
+                  id="eq-g24-date"
+                  type="date"
+                  value={values.ilacG24ReviewDate}
+                  onChange={(e) => update('ilacG24ReviewDate', e.target.value)}
+                  className={inputClasses}
+                />
+              </FormField>
+            </>
+          ) : null}
+        </div>
 
         {values.calibrationRequired ? (
-          <FormField id="eq-interval" label="Calibration interval (days)" required>
+          <FormField
+            id="eq-interval-justification"
+            label="ILAC G24 interval justification"
+            helper="Document manufacturer recommendation, stability drift, usage severity, and environmental factors."
+          >
             <input
-              id="eq-interval"
-              type="number"
-              min={1}
-              max={3650}
-              value={values.calibrationIntervalDays}
-              onChange={(e) => update('calibrationIntervalDays', e.target.value)}
-              className={`${inputClasses} max-w-40`}
-              required
+              id="eq-interval-justification"
+              type="text"
+              value={values.intervalJustification}
+              onChange={(e) => update('intervalJustification', e.target.value)}
+              placeholder="e.g. Manufacturer baseline 365 d; annual drift within ±0.005 mm."
+              className={inputClasses}
             />
           </FormField>
         ) : null}

@@ -1,5 +1,6 @@
 import { PrismaPg } from '@prisma/adapter-pg';
-import { PrismaClient } from './generated/prisma/client';
+import pg from 'pg';
+import { Prisma, PrismaClient } from './generated/prisma/client';
 
 /**
  * Creates a Prisma client for the given connection string.
@@ -11,6 +12,30 @@ export function createPrismaClient(connectionString: string): PrismaClient {
   return new PrismaClient({ adapter: new PrismaPg({ connectionString }) });
 }
 
-export { PrismaClient };
-export { seedRbacAndSettings } from './seed-core';
-export type { Prisma, UserStatus, SessionState } from './generated/prisma/client';
+/** Creates a dedicated non-pooled pg.Client (e.g., for session-scoped PostgreSQL advisory locks). */
+export function createPgClient(connectionString: string): pg.Client {
+  return new pg.Client({ connectionString });
+}
+
+export { Prisma, PrismaClient };
+export { seedIsoComplianceRegister, seedRbacAndSettings } from './seed-core';
+export type {
+  CalibrationStage,
+  CalibrationWorkflowMode,
+  CapaStatus,
+  ComplaintStatus,
+  ControlledDocType,
+  DocumentRevisionStatus,
+  InternalAuditStatus,
+  IsoApplicabilityMode,
+  IsoComplianceStatus,
+  ManagementReviewStatus,
+  NonconformityStatus,
+  ProbabilityDistribution,
+  RiskStatus,
+  SessionState,
+  SupplierQualificationStatus,
+  TraceabilityVerificationStatus,
+  UncertaintyComponentType,
+  UserStatus,
+} from './generated/prisma/client';

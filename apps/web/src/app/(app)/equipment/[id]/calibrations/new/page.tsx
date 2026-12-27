@@ -22,7 +22,7 @@ export default async function NewCalibrationPage({ params }: { params: Promise<{
   }
 
   const certs = await getDb().certificate.findMany({
-    where: { deletedAt: null },
+    where: { deletedAt: null, OR: [{ equipmentId: id }, { equipmentId: null }] },
     select: { id: true, originalFilename: true },
     orderBy: { uploadedAt: 'desc' },
     take: 50,

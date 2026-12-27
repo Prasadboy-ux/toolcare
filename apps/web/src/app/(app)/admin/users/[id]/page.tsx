@@ -1,9 +1,11 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { hasPermission, isUuid } from '@toolcare/domain';
+import { hasPermission, isUuid, newUuidV7 } from '@toolcare/domain';
 import { UserDetailClient } from '@/components/admin/user-detail-client';
 import { PageHeader } from '@/components/ui/page-header';
+import { listUserActivity } from '@/server/audit-viewer-service';
 import { getDb } from '@/server/db';
+import { getEnv } from '@/server/env';
 import { requireActiveSession } from '@/server/page-auth';
 import { getUserById } from '@/server/users-service';
 
@@ -22,36 +24,37 @@ export default async function UserDetailPage({ params }: { params: Promise<{ id:
     notFound();
   }
 
-  const [departments, activity] = await Promise.all([
+  const [departments, activityResult] = await Promise.all([
     db.department.findMany({
       where: { deletedAt: null },
       select: { id: true, name: true },
       orderBy: { name: 'asc' },
     }),
     hasPermission(session.user.role, 'audit:read')
-      ? db.auditLog.findMany({
-          where: { OR: [{ actorUserId: id }, { entityType: 'user', entityId: id }] },
-          orderBy: { occurredAt: 'desc' },
-          take: 30,
-          select: { id: true, occurredAt: true, action: true, entityType: true, entityId: true },
-        })
-      : Promise.resolve([]),
+      ? listUserActivity({ id: session.user.id, ipAddress: null, requestId: newUuidV7() }, id, db)
+      : Promise.resolve(null),
   ]);
+  const activity = activityResult?.data.slice(0, 30) ?? [];
+  const loginAttempts = activityResult?.loginAttempts.slice(0, 20) ?? [];
 
   return (
-    <>
+    <div className="flex flex-col gap-6">
       <PageHeader title={user.fullName} />
       <UserDetailClient
         initialUser={user}
         actorId={session.user.id}
         actorRole={session.user.role}
         departments={departments}
+        timeZone={getEnv().APP_TIME_ZONE}
         activity={activity.map((r) => ({
-          ...r,
-          id: r.id.toString(),
-          occurredAt: r.occurredAt.toISOString(),
+          id: r.id,
+          occurredAt: r.occurredAt,
+          action: r.action,
+          entityType: r.entityType,
+          entityId: r.entityId,
         }))}
+        loginAttempts={loginAttempts}
       />
-    </>
+    </div>
   );
 }

@@ -1,17 +1,18 @@
 import { daysBetweenIsoDates, newUuidV7, todayInTimeZone } from '@toolcare/domain';
-import type { PrismaClient } from '@toolcare/db';
+import { createPgClient, type Prisma, type PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { recomputeEquipmentStatus } from './calibration-service';
 import { getDb } from './db';
 import { getEnv } from './env';
-import { dateOnlyToIso } from './equipment-service';
+import { dateOnlyToIso, deriveReadTimeEquipmentStatus } from './equipment-service';
 import { renderEmailTemplate, sendEmail } from './mailer';
 import type { AuditActor } from './master-data-service';
 import { AppError } from './route-guard';
 
 /**
  * Notifications & daily reminder scheduler (NOTIFICATION_DESIGN.md, C-08, C-12).
- * - Uses PostgreSQL advisory lock so concurrent instances never double-send.
+ * - Uses a dedicated non-pooled PostgreSQL advisory lock session so concurrent instances never
+ *   double-send or unlock on a pooled connection mismatch.
  * - Uses unique `dedupe_key` per recipient/event/window/date.
  * - Retries failed email deliveries up to 3 times with exponential backoff (1m, 5m, 15m),
  *   then marks FAILED for admin visibility.
@@ -19,6 +20,16 @@ import { AppError } from './route-guard';
 
 const RETRY_BACKOFF_MINUTES = [1, 5, 15] as const;
 const MAX_RETRIES = 3;
+
+function localHourInTimeZone(date: Date, timeZone: string): number {
+  const hourStr = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hour: 'numeric',
+    hourCycle: 'h23',
+  }).format(date);
+  const parsed = Number.parseInt(hourStr, 10);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
 
 export interface NotificationDto {
   readonly id: string;
@@ -44,7 +55,7 @@ export type EmailSender = (params: {
 }) => Promise<void>;
 
 export async function queueNotificationIfAbsent(
-  db: PrismaClient,
+  db: PrismaClient | Prisma.TransactionClient,
   input: {
     recipientUserId: string;
     eventType: string;
@@ -81,7 +92,6 @@ export async function queueNotificationIfAbsent(
     });
     return true;
   } catch (error) {
-    // Unique violation under race condition is expected and safely ignored.
     if ((error as { code?: string }).code === 'P2002') return false;
     throw error;
   }
@@ -101,9 +111,9 @@ export async function processPendingEmailNotifications(
       deliveryStatus: 'PENDING',
       OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: now } }],
     },
-    include: { recipient: { select: { email: true, status: true, deletedAt: true } } },
+    include: { recipient: { select: { email: true } } },
     orderBy: { createdAt: 'asc' },
-    take: 100,
+    take: 50,
   });
 
   let sent = 0;
@@ -111,47 +121,38 @@ export async function processPendingEmailNotifications(
   let failed = 0;
 
   for (const item of pending) {
-    if (item.recipient.deletedAt !== null || item.recipient.status !== 'ACTIVE') {
-      await db.notification.update({
-        where: { id: item.id },
-        data: { deliveryStatus: 'FAILED', lastError: 'Recipient account inactive' },
-      });
-      failed++;
-      continue;
-    }
-
+    const tpl = renderEmailTemplate({
+      companyName,
+      heading: item.title,
+      bodyLines: [item.body],
+    });
     try {
-      const tpl = renderEmailTemplate({
-        companyName,
-        heading: item.title,
-        bodyLines: [item.body],
-      });
       await sender({ to: item.recipient.email, subject: item.title, ...tpl });
       await db.notification.update({
         where: { id: item.id },
-        data: { deliveryStatus: 'SENT', sentAt: now, lastError: null },
+        data: { deliveryStatus: 'SENT', sentAt: now, lastError: null, nextRetryAt: null },
       });
       sent++;
     } catch (error) {
-      const nextRetryCount = item.retryCount + 1;
-      const errMsg = (error instanceof Error ? error.message : 'delivery_error').slice(0, 500);
-      if (nextRetryCount >= MAX_RETRIES) {
+      const nextRetry = item.retryCount + 1;
+      const errMsg = (error instanceof Error ? error.message : 'SMTP failure').slice(0, 480);
+      if (nextRetry >= MAX_RETRIES) {
         await db.notification.update({
           where: { id: item.id },
           data: {
-            retryCount: nextRetryCount,
             deliveryStatus: 'FAILED',
-            nextRetryAt: null,
+            retryCount: nextRetry,
             lastError: errMsg,
+            nextRetryAt: null,
           },
         });
         failed++;
       } else {
-        const delayMin = RETRY_BACKOFF_MINUTES[nextRetryCount - 1] ?? 15;
+        const delayMin = RETRY_BACKOFF_MINUTES[nextRetry - 1] ?? 15;
         await db.notification.update({
           where: { id: item.id },
           data: {
-            retryCount: nextRetryCount,
+            retryCount: nextRetry,
             nextRetryAt: new Date(now.getTime() + delayMin * 60_000),
             lastError: errMsg,
           },
@@ -166,7 +167,7 @@ export async function processPendingEmailNotifications(
 
 export async function runDailyReminderJob(
   db: PrismaClient = getDb(),
-  options: { now?: Date; sender?: EmailSender } = {},
+  options: { now?: Date; sender?: EmailSender; respectSendHour?: boolean } = {},
 ): Promise<{
   locked: boolean;
   recomputed: number;
@@ -174,23 +175,41 @@ export async function runDailyReminderJob(
   delivery: { sent: number; retried: number; failed: number };
 }> {
   const now = options.now ?? new Date();
-  const lockRows = await db.$queryRaw<{ locked: boolean }[]>`
-    SELECT pg_try_advisory_lock(hashtext('toolcare_daily_reminders')) AS locked
-  `;
-  if (!lockRows[0]?.locked) {
-    return {
-      locked: false,
-      recomputed: 0,
-      queued: 0,
-      delivery: { sent: 0, retried: 0, failed: 0 },
-    };
+  const env = getEnv();
+  const settings = await db.companySettings.findUnique({ where: { id: 1 } });
+  const targetHour = settings?.reminderSendHourLocal ?? 7;
+  if (options.respectSendHour && localHourInTimeZone(now, env.APP_TIME_ZONE) !== targetHour) {
+    // Still process email retries on hourly ticks even outside reminder enqueue hour.
+    const delivery = await processPendingEmailNotifications(db, {
+      now,
+      sender: options.sender,
+      companyName: settings?.companyName ?? env.COMPANY_NAME,
+    });
+    return { locked: true, recomputed: 0, queued: 0, delivery };
   }
 
+  // Dedicated pg.Client ensures pg_try_advisory_lock and pg_advisory_unlock execute on the exact
+  // same physical backend connection rather than across arbitrary Prisma pool connections.
+  const lockClient = createPgClient(env.DATABASE_URL);
+  await lockClient.connect();
+  let lockAcquired = false;
   try {
-    const settings = await db.companySettings.findUnique({ where: { id: 1 } });
+    const lockRes = await lockClient.query<{ locked: boolean }>(
+      "SELECT pg_try_advisory_lock(hashtext('toolcare_daily_reminders')) AS locked",
+    );
+    lockAcquired = Boolean(lockRes.rows[0]?.locked);
+    if (!lockAcquired) {
+      return {
+        locked: false,
+        recomputed: 0,
+        queued: 0,
+        delivery: { sent: 0, retried: 0, failed: 0 },
+      };
+    }
+
     const reminderWindows = settings?.reminderWindowDays ?? [30, 14, 7];
-    const companyName = settings?.companyName ?? getEnv().COMPANY_NAME;
-    const todayLocal = todayInTimeZone(now, getEnv().APP_TIME_ZONE);
+    const companyName = settings?.companyName ?? env.COMPANY_NAME;
+    const todayLocal = todayInTimeZone(now, env.APP_TIME_ZONE);
 
     const activeEquipment = await db.equipment.findMany({
       where: { deletedAt: null },
@@ -199,18 +218,36 @@ export async function runDailyReminderJob(
       },
     });
 
+    const dueWindowDays = settings?.calibrationDueWindowDays ?? 14;
     let recomputed = 0;
     let queued = 0;
 
     for (const eq of activeEquipment) {
-      await db.$transaction(async (tx) => {
-        await recomputeEquipmentStatus(tx, eq.id, {
-          reason: 'DAILY_STATUS_CHECK',
-          actorUserId: null,
-          now,
+      const derived = deriveReadTimeEquipmentStatus(
+        {
+          currentStatus: eq.currentStatus,
+          calibrationRequired: eq.calibrationRequired,
+          nextDueDate: eq.nextDueDate,
+          restrictedUse: eq.restrictedUse,
+          restrictionText: eq.restrictionText,
+        },
+        dueWindowDays,
+        todayLocal,
+      );
+      if (
+        derived.status !== eq.currentStatus ||
+        derived.restricted !== eq.restrictedUse ||
+        (derived.restrictionText ?? null) !== eq.restrictionText
+      ) {
+        await db.$transaction(async (tx) => {
+          await recomputeEquipmentStatus(tx, eq.id, {
+            reason: 'DAILY_STATUS_CHECK',
+            actorUserId: null,
+            now,
+          });
         });
-      });
-      recomputed++;
+        recomputed++;
+      }
 
       const recipientId = eq.ownerUserId ?? eq.department.headUserId;
       if (!recipientId || !eq.calibrationRequired || !eq.nextDueDate) continue;
@@ -276,6 +313,39 @@ export async function runDailyReminderJob(
       if (created) queued++;
     }
 
+    // Open OOT / Conditional investigations alerts to QA Managers (ISO 7.10).
+    const [openInvestigations, qaManagers] = await Promise.all([
+      db.investigation.findMany({
+        where: { status: 'OPEN' },
+        include: { equipment: { select: { equipmentCode: true, name: true } } },
+      }),
+      db.user.findMany({
+        where: {
+          status: 'ACTIVE',
+          deletedAt: null,
+          role: { name: 'QA_MANAGER' },
+        },
+        select: { id: true },
+      }),
+    ]);
+    for (const inv of openInvestigations) {
+      for (const qm of qaManagers) {
+        const key = `INVESTIGATION_OPENED:${inv.id}:${qm.id}:${todayLocal}`;
+        const created = await queueNotificationIfAbsent(db, {
+          recipientUserId: qm.id,
+          eventType: 'INVESTIGATION_OPENED',
+          entityType: 'investigation',
+          entityId: inv.id,
+          title: `Open investigation: ${inv.equipment.equipmentCode}`,
+          body: `${inv.triggerResult} investigation awaiting review for ${inv.equipment.name} (${inv.equipment.equipmentCode}).`,
+          channel: 'IN_APP',
+          dedupeKey: key,
+          now,
+        });
+        if (created) queued++;
+      }
+    }
+
     const delivery = await processPendingEmailNotifications(db, {
       now,
       sender: options.sender,
@@ -284,7 +354,12 @@ export async function runDailyReminderJob(
 
     return { locked: true, recomputed, queued, delivery };
   } finally {
-    await db.$queryRaw`SELECT pg_advisory_unlock(hashtext('toolcare_daily_reminders'))`;
+    if (lockAcquired) {
+      await lockClient
+        .query("SELECT pg_advisory_unlock(hashtext('toolcare_daily_reminders'))")
+        .catch(() => {});
+    }
+    await lockClient.end().catch(() => {});
   }
 }
 
@@ -341,7 +416,6 @@ export async function markNotificationRead(
   id: string,
   db: PrismaClient = getDb(),
 ): Promise<void> {
-  // IDOR protection: users can only mark their own notifications read.
   const updated = await db.notification.updateMany({
     where: { id, recipientUserId: userId, readAt: null },
     data: { readAt: new Date() },

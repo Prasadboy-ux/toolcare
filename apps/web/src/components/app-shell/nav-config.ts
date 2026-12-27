@@ -1,17 +1,29 @@
 import {
+  Activity,
+  Award,
   Bell,
+  Building2,
+  Calculator,
+  CalendarClock,
   ClipboardCheck,
+  FileCheck2,
+  FileSpreadsheet,
   FileText,
   FolderTree,
   Gauge,
+  GitBranch,
   LayoutDashboard,
+  Lock,
   MapPin,
-  ShieldAlert,
-  SlidersHorizontal,
   ScrollText,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Thermometer,
+  Truck,
   Users,
-  Building2,
-  FileSpreadsheet,
+  Workflow,
   type LucideIcon,
 } from 'lucide-react';
 import type { Permission } from '@toolcare/domain';
@@ -21,6 +33,7 @@ export interface NavItem {
   label: string;
   icon: LucideIcon;
   requiredPermission?: Permission;
+  exactMatch?: boolean;
 }
 
 export interface NavGroup {
@@ -30,48 +43,114 @@ export interface NavGroup {
 }
 
 /**
- * Full V1 sidebar structure (DESIGN_SPECIFICATION.md §1 + PAGE_INVENTORY.md V1 items only).
- * Items are filtered by the signed-in user's permissions on the server/shell; server API routes
- * independently enforce every permission check.
+ * ToolCare V2 Enterprise Navigation Architecture: covers all 16 core operational, metrological,
+ * ISO/IEC 17025:2017 compliance, and enterprise administration sections.
  */
 export const NAV_GROUPS: readonly NavGroup[] = [
   {
-    id: 'overview',
-    label: 'Overview',
-    items: [{ href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard }],
-  },
-  {
-    id: 'equipment',
-    label: 'Equipment',
-    items: [{ href: '/equipment', label: 'Equipment register', icon: Gauge }],
-  },
-  {
-    id: 'calibration',
-    label: 'Calibration',
-    items: [{ href: '/calibrations/due', label: 'Calibration schedule', icon: ClipboardCheck }],
-  },
-  {
-    id: 'investigations',
-    label: 'Investigations',
+    id: 'operations',
+    label: 'Overview & Assets',
     items: [
+      { href: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { href: '/equipment', label: 'Equipment registry', icon: Gauge },
       {
-        href: '/investigations',
-        label: 'Investigations',
-        icon: ShieldAlert,
-        requiredPermission: 'investigation:read',
+        href: '/calibrations/workflow',
+        label: 'Calibration management',
+        icon: Workflow,
+        requiredPermission: 'calibration:read',
+      },
+      {
+        href: '/calibrations/due',
+        label: 'Calibration schedule',
+        icon: CalendarClock,
+        requiredPermission: 'calibration:read',
       },
     ],
   },
   {
-    id: 'documents',
-    label: 'Documents',
-    items: [{ href: '/documents', label: 'Certificates', icon: FileText }],
+    id: 'metrology',
+    label: 'Metrology & Resources',
+    items: [
+      {
+        href: '/traceability',
+        label: 'Traceability',
+        icon: GitBranch,
+        requiredPermission: 'traceability:read',
+      },
+      {
+        href: '/uncertainty',
+        label: 'Measurement uncertainty',
+        icon: Calculator,
+        requiredPermission: 'uncertainty:read',
+      },
+      {
+        href: '/suppliers',
+        label: 'Supplier management',
+        icon: Truck,
+        requiredPermission: 'supplier:read',
+      },
+      {
+        href: '/competency',
+        label: 'Personnel competency',
+        icon: Award,
+        requiredPermission: 'competency:read',
+      },
+      {
+        href: '/environment',
+        label: 'Environmental monitoring',
+        icon: Thermometer,
+        requiredPermission: 'environment:read',
+      },
+    ],
   },
   {
-    id: 'reports',
-    label: 'Reports',
+    id: 'quality',
+    label: 'Quality & ISO 17025',
     items: [
-      { href: '/reports', label: 'Reports & exports', icon: FileSpreadsheet },
+      {
+        href: '/nonconformities',
+        label: 'Nonconformity & CAPA',
+        icon: ShieldAlert,
+        requiredPermission: 'nonconformity:read',
+      },
+      {
+        href: '/investigations',
+        label: 'OOT investigations',
+        icon: ClipboardCheck,
+        requiredPermission: 'investigation:read',
+      },
+      {
+        href: '/documents/controlled',
+        label: 'Document control',
+        icon: FileCheck2,
+        requiredPermission: 'document:read',
+      },
+      {
+        href: '/documents',
+        label: 'Certificates',
+        icon: FileText,
+        requiredPermission: 'certificate:read',
+        exactMatch: true,
+      },
+      {
+        href: '/compliance',
+        label: 'ISO/IEC 17025 compliance',
+        icon: ShieldCheck,
+        requiredPermission: 'compliance:read',
+      },
+      {
+        href: '/audits',
+        label: 'Internal audits',
+        icon: Activity,
+        requiredPermission: 'governance:read',
+      },
+      {
+        href: '/management-review',
+        label: 'Management review',
+        icon: Building2,
+        requiredPermission: 'governance:read',
+      },
+      { href: '/reports', label: 'Reports', icon: FileSpreadsheet },
       { href: '/notifications', label: 'Notifications', icon: Bell },
     ],
   },
@@ -79,7 +158,38 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     id: 'administration',
     label: 'Administration',
     items: [
+      {
+        href: '/admin',
+        label: 'Admin overview',
+        icon: Server,
+        requiredPermission: 'security:read',
+        exactMatch: true,
+      },
       { href: '/admin/users', label: 'Users', icon: Users, requiredPermission: 'user:read' },
+      {
+        href: '/admin/roles',
+        label: 'Roles & permissions',
+        icon: Lock,
+        requiredPermission: 'user:read',
+      },
+      {
+        href: '/admin/security',
+        label: 'Security monitoring',
+        icon: ShieldAlert,
+        requiredPermission: 'security:read',
+      },
+      {
+        href: '/admin/sessions',
+        label: 'Active sessions',
+        icon: Activity,
+        requiredPermission: 'security:manage_sessions',
+      },
+      {
+        href: '/admin/audit-logs',
+        label: 'Audit logs',
+        icon: ScrollText,
+        requiredPermission: 'audit:read',
+      },
       {
         href: '/admin/departments',
         label: 'Departments',
@@ -99,14 +209,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
         requiredPermission: 'category:manage',
       },
       {
-        href: '/admin/audit-logs',
-        label: 'Audit logs',
-        icon: ScrollText,
-        requiredPermission: 'audit:read',
-      },
-      {
         href: '/admin/settings',
-        label: 'Settings',
+        label: 'Settings & backup',
         icon: SlidersHorizontal,
         requiredPermission: 'settings:read',
       },

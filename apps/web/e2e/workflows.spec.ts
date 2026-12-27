@@ -54,7 +54,7 @@ async function signOut(page: Page, viaKeyboard = false) {
   } else {
     await signOutItem.click();
   }
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/login(?:\?notice=logged_out)?$/);
 }
 
 test.describe('WCAG 2.1 AA accessibility checks (axe-core)', () => {
@@ -136,7 +136,7 @@ test.describe('end-to-end calibration, certificate & keyboard workflows (AC-UI-0
     const eqUrl = page.url();
 
     // AC-UI-02: Status badge includes icon SVG and text label.
-    const availableBadge = page.getByText('Available', { exact: true }).locator('..');
+    const availableBadge = page.getByText('Available', { exact: true }).first().locator('..');
     await expect(availableBadge.locator('svg')).toBeVisible();
 
     // Record FAIL calibration via keyboard -> Out of Service banner

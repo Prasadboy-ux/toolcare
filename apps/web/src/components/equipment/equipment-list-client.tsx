@@ -100,35 +100,42 @@ export function EquipmentListClient({
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
-    const qs = new URLSearchParams({ page: String(page), pageSize: '25' });
-    if (search.trim()) qs.set('search', search.trim());
-    if (status) qs.set('status', status);
-    if (departmentId) qs.set('departmentId', departmentId);
-    if (locationId) qs.set('locationId', locationId);
-    if (categoryId) qs.set('categoryId', categoryId);
-    if (restrictedOnly) qs.set('restrictedOnly', restrictedOnly);
-    if (sortBy) {
-      qs.set('sortBy', sortBy);
-      qs.set('sortDir', sortDir);
-    }
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => {
+        const qs = new URLSearchParams({ page: String(page), pageSize: '25' });
+        if (search.trim()) qs.set('search', search.trim());
+        if (status) qs.set('status', status);
+        if (departmentId) qs.set('departmentId', departmentId);
+        if (locationId) qs.set('locationId', locationId);
+        if (categoryId) qs.set('categoryId', categoryId);
+        if (restrictedOnly) qs.set('restrictedOnly', restrictedOnly);
+        if (sortBy) {
+          qs.set('sortBy', sortBy);
+          qs.set('sortDir', sortDir);
+        }
 
-    void apiRequest<{ data: EquipmentItem[]; meta: { total: number } }>(
-      `/api/v1/equipment?${qs.toString()}`,
-    ).then((res) => {
-      if (cancelled) return;
-      setFetching(false);
-      if (!res.ok) {
-        setError(res.error.message);
-        return;
-      }
-      setError(null);
-      setRows(res.data.data);
-      setTotal(res.data.meta.total);
-    });
+        void apiRequest<{ data: EquipmentItem[]; meta: { total: number } }>(
+          `/api/v1/equipment?${qs.toString()}`,
+          { signal: controller.signal },
+        ).then((res) => {
+          if (controller.signal.aborted) return;
+          setFetching(false);
+          if (!res.ok) {
+            setError(res.error.message);
+            return;
+          }
+          setError(null);
+          setRows(res.data.data);
+          setTotal(res.data.meta.total);
+        });
+      },
+      search.trim() ? 200 : 0,
+    );
 
     return () => {
-      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
     };
   }, [page, search, status, departmentId, locationId, categoryId, restrictedOnly, sortBy, sortDir]);
 
@@ -170,7 +177,7 @@ export function EquipmentListClient({
   const exportHref = `/api/v1/equipment/export.csv${exportParams.toString() ? `?${exportParams.toString()}` : ''}`;
 
   const instrumentCountLabel =
-    total === 1 ? '1 active instrument' : `${total.toLocaleString()} active instruments`;
+    total === 1 ? '1 active instrument' : `${total.toLocaleString('en-US')} active instruments`;
 
   const renderEmptyMessage = () => (
     <div className="flex flex-col items-center gap-3 px-4 py-10 text-center">

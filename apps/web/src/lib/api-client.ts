@@ -16,19 +16,28 @@ export type ApiResult<T> =
 
 export function readCsrfCookie(): string | null {
   if (typeof document === 'undefined') return null;
+  const cookies = new Map<string, string>();
   for (const part of document.cookie.split(';')) {
     const eq = part.indexOf('=');
     if (eq < 0) continue;
-    if (part.slice(0, eq).trim() === 'toolcare_csrf') {
-      return decodeURIComponent(part.slice(eq + 1).trim());
+    const key = part.slice(0, eq).trim();
+    const val = part.slice(eq + 1).trim();
+    try {
+      cookies.set(key, decodeURIComponent(val));
+    } catch {
+      // Ignore malformed cookie pairs cleanly.
     }
   }
-  return null;
+  return cookies.get('__Host-toolcare_csrf') ?? cookies.get('toolcare_csrf') ?? null;
 }
 
 export async function apiRequest<T>(
   path: string,
-  options: { method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE'; body?: unknown } = {},
+  options: {
+    method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+    body?: unknown;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<ApiResult<T>> {
   const method = options.method ?? 'GET';
   const headers: Record<string, string> = {};
@@ -36,7 +45,12 @@ export async function apiRequest<T>(
     const csrf = readCsrfCookie();
     if (csrf) headers['X-CSRF-Token'] = csrf;
   }
-  const init: RequestInit = { method, headers, credentials: 'same-origin' };
+  const init: RequestInit = {
+    method,
+    headers,
+    credentials: 'same-origin',
+    ...(options.signal ? { signal: options.signal } : {}),
+  };
   if (options.body instanceof FormData) {
     init.body = options.body;
   } else if (options.body !== undefined) {

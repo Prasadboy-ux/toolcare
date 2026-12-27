@@ -8,7 +8,7 @@ const schema = z.object({
 });
 
 export const POST = defineApiRoute(
-  { auth: 'public' },
+  { auth: 'public', requireCsrf: true },
   async ({ request, ipAddress, requestId }) => {
     const body = await parseJsonBody(request, schema);
     await confirmPasswordReset({

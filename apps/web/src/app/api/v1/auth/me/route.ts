@@ -17,6 +17,7 @@ export const GET = defineApiRoute(
           departmentId: session.user.departmentId,
           departmentName: session.user.departmentName,
           mfaEnabled: session.user.mfaEnabled,
+          mfaEnforcedByAdmin: session.user.mfaEnforcedByAdmin,
           mfaMandatory: session.user.mfaMandatory,
           permissions: session.state === 'ACTIVE' ? session.user.permissions : [],
         },

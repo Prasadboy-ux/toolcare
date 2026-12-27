@@ -1,6 +1,10 @@
+import type { AssertEqual } from './types';
+export type { AssertEqual };
+
 /**
  * Role-based access control model (AUTHENTICATION_AUTHORIZATION.md section 2.1–2.4 + resolved
- * owner decisions C-02, C-03, C-05 in IMPLEMENTATION_NOTES.md).
+ * owner decisions C-02, C-03, C-05 in IMPLEMENTATION_NOTES.md) extended with ToolCare V2
+ * enterprise admin security and ISO/IEC 17025:2017 resource permissions.
  *
  * Uses template-literal and mapped types so adding a role or permission without defining every
  * cell of the matrix is a compile-time error.
@@ -27,8 +31,11 @@ export interface ResourceActionMap {
     | 'delete'
     | 'unlock'
     | 'revoke_sessions'
-    | 'reset_password';
+    | 'reset_password'
+    | 'enforce_mfa';
   role: 'assign_super_admin' | 'assign_other';
+  security: 'read' | 'manage_sessions';
+  system: 'read' | 'backup';
   department: 'read' | 'manage';
   location: 'read' | 'manage';
   category: 'read' | 'manage';
@@ -37,6 +44,15 @@ export interface ResourceActionMap {
   investigation: 'read' | 'update' | 'decide';
   maintenance: 'read' | 'create' | 'update' | 'complete';
   certificate: 'read' | 'upload' | 'delete';
+  compliance: 'read' | 'update' | 'verify';
+  traceability: 'read' | 'manage' | 'verify';
+  uncertainty: 'read' | 'create' | 'approve';
+  supplier: 'read' | 'manage' | 'qualify';
+  competency: 'read' | 'manage' | 'authorize';
+  environment: 'read' | 'record' | 'manage';
+  nonconformity: 'read' | 'create' | 'update' | 'approve_release';
+  document: 'read' | 'create' | 'approve' | 'obsolete';
+  governance: 'read' | 'manage' | 'approve';
   dashboard: 'read';
   audit: 'read' | 'export';
   notification: 'read' | 'test';
@@ -48,10 +64,6 @@ export type Permission = {
 }[keyof ResourceActionMap];
 
 export type RoleMatrixRow = Readonly<Record<RoleName, boolean>>;
-
-/** Compile-time assertion helper for exhaustive permission matrix checks. */
-export type AssertEqual<T, U> =
-  (<G>() => G extends T ? 1 : 2) extends <G>() => G extends U ? 1 : 2 ? true : false;
 
 const row = (...allowed: readonly RoleName[]): RoleMatrixRow => {
   const set = new Set<RoleName>(allowed);
@@ -92,8 +104,13 @@ export const PERMISSION_MATRIX: Readonly<Record<Permission, RoleMatrixRow>> = {
   'user:unlock': row(...ADMINS),
   'user:revoke_sessions': row(...ADMINS),
   'user:reset_password': row(...ADMINS),
+  'user:enforce_mfa': row(...ADMINS),
   'role:assign_super_admin': row(...SUPER_ONLY),
   'role:assign_other': row(...ADMINS),
+  'security:read': row(...ADMINS),
+  'security:manage_sessions': row(...ADMINS),
+  'system:read': row(...ADMINS),
+  'system:backup': row(...SUPER_ONLY),
 
   // Master data (C-03, C-11)
   'department:read': row(...ALL),
@@ -131,6 +148,37 @@ export const PERMISSION_MATRIX: Readonly<Record<Permission, RoleMatrixRow>> = {
   'certificate:read': row(...ALL),
   'certificate:upload': row(...TECH_UP),
   'certificate:delete': row(...QA_LEAD_UP),
+
+  // ISO/IEC 17025:2017 Modules
+  'compliance:read': row(...ALL),
+  'compliance:update': row(...QA_UP),
+  'compliance:verify': row(...QA_LEAD_UP),
+  'traceability:read': row(...ALL),
+  'traceability:manage': row(...QA_UP),
+  'traceability:verify': row(...QA_LEAD_UP),
+  'uncertainty:read': row(...ALL),
+  'uncertainty:create': row(...QA_UP),
+  'uncertainty:approve': row(...QA_LEAD_UP),
+  'supplier:read': row(...ALL),
+  'supplier:manage': row(...QA_UP),
+  'supplier:qualify': row(...QA_LEAD_UP),
+  'competency:read': row(...ALL),
+  'competency:manage': row(...QA_LEAD_UP),
+  'competency:authorize': row(...QA_LEAD_UP),
+  'environment:read': row(...ALL),
+  'environment:record': row(...TECH_UP),
+  'environment:manage': row(...QA_LEAD_UP),
+  'nonconformity:read': row(...ALL),
+  'nonconformity:create': row(...TECH_UP),
+  'nonconformity:update': row(...QA_UP),
+  'nonconformity:approve_release': row(...QA_LEAD_UP),
+  'document:read': row(...ALL),
+  'document:create': row(...QA_UP),
+  'document:approve': row(...QA_LEAD_UP),
+  'document:obsolete': row(...QA_LEAD_UP),
+  'governance:read': row(...ALL),
+  'governance:manage': row(...QA_UP),
+  'governance:approve': row(...QA_LEAD_UP),
 
   // Dashboard, Audit, Notifications, Settings
   'dashboard:read': row(...ALL),
@@ -200,8 +248,13 @@ export const PERMISSION_DESCRIPTIONS: Readonly<Record<Permission, string>> = {
   'user:unlock': 'Unlock locked user accounts',
   'user:revoke_sessions': 'Revoke user sessions',
   'user:reset_password': 'Initiate password reset for another user',
+  'user:enforce_mfa': 'Enforce MFA requirements on user accounts',
   'role:assign_super_admin': 'Assign the SUPER_ADMIN role',
   'role:assign_other': 'Assign non-SUPER_ADMIN roles',
+  'security:read': 'View security monitoring telemetry and alerts',
+  'security:manage_sessions': 'Inspect and revoke active system sessions',
+  'system:read': 'View system health, backup and maintenance status',
+  'system:backup': 'Manage system maintenance and backup checks',
   'department:read': 'View departments',
   'department:manage': 'Create, update and delete departments',
   'location:read': 'View locations',
@@ -227,6 +280,35 @@ export const PERMISSION_DESCRIPTIONS: Readonly<Record<Permission, string>> = {
   'certificate:read': 'List and download certificates',
   'certificate:upload': 'Upload certificates',
   'certificate:delete': 'Logically withdraw certificates',
+  'compliance:read': 'View ISO/IEC 17025 clause register and evidence',
+  'compliance:update': 'Update ISO/IEC 17025 applicability and evidence links',
+  'compliance:verify': 'Verify and approve ISO/IEC 17025 clause readiness',
+  'traceability:read': 'View metrological traceability chains and trees',
+  'traceability:manage': 'Manage reference standards and traceability links',
+  'traceability:verify': 'Verify metrological traceability chain completeness',
+  'uncertainty:read': 'View measurement uncertainty budgets',
+  'uncertainty:create': 'Create and calculate uncertainty budgets',
+  'uncertainty:approve': 'Review and approve measurement uncertainty budgets',
+  'supplier:read': 'View calibration providers and accreditation scopes',
+  'supplier:manage': 'Manage external calibration providers and scopes',
+  'supplier:qualify': 'Qualify or suspend external calibration suppliers',
+  'competency:read': 'View personnel competency and authorization matrix',
+  'competency:manage': 'Manage personnel training and competency assessments',
+  'competency:authorize': 'Authorize or revoke personnel activity permissions',
+  'environment:read': 'View environmental monitoring zones and excursion logs',
+  'environment:record': 'Record environmental temperature and humidity logs',
+  'environment:manage': 'Configure environmental zones and excursion thresholds',
+  'nonconformity:read': 'View nonconformities, complaints and CAPA records',
+  'nonconformity:create': 'Log nonconforming work or customer complaints',
+  'nonconformity:update': 'Investigate nonconformities, assess impact and assign CAPAs',
+  'nonconformity:approve_release': 'Approve CAPA effectiveness and release restricted equipment',
+  'document:read': 'View controlled QMS documents and active revisions',
+  'document:create': 'Draft and submit controlled document revisions',
+  'document:approve': 'Approve controlled document revisions',
+  'document:obsolete': 'Mark controlled documents or revisions obsolete',
+  'governance:read': 'View risks, internal audits, management reviews and impartiality records',
+  'governance:manage': 'Manage risks, internal audit findings and impartiality reviews',
+  'governance:approve': 'Approve internal audits and management reviews',
   'dashboard:read': 'View dashboard metrics',
   'audit:read': 'View audit logs',
   'audit:export': 'Export audit logs to CSV',

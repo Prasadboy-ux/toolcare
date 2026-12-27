@@ -34,7 +34,7 @@ export function SidebarNav({ variant, permissions, onNavigate }: SidebarNavProps
           </h2>
           <ul className="flex flex-col gap-1">
             {group.items.map((item) => {
-              const active = isActivePath(pathname, item.href);
+              const active = isActivePath(pathname, item.href, item.exactMatch);
               const Icon = item.icon;
               return (
                 <li key={item.href}>

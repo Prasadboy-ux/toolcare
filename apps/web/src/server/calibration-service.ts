@@ -12,8 +12,9 @@ import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
 import { dateOnlyToIso, deriveReadTimeEquipmentStatus, isoToDateOnly } from './equipment-service';
-import type { AuditActor } from './master-data-service';
 import { AppError } from './route-guard';
+import { queueNotificationIfAbsent } from './notifications-service';
+import type { AuditActor } from './master-data-service';
 
 /**
  * Calibration & investigation service (AC-CAL-01..07, C-01, C-07, D-12).
@@ -307,7 +308,7 @@ async function validateCalibrationInput(
     calibrationIntervalDays: number | null;
   },
   input: CreateCalibrationInput,
-): Promise<{ nextDueDate: string | null }> {
+): Promise<{ nextDueDate: string | null; bindUnassignedCert: boolean }> {
   if (
     input.result === 'CONDITIONAL_RESTRICTED_USE' &&
     (!input.restrictionDescription || input.restrictionDescription.trim().length === 0)
@@ -324,14 +325,21 @@ async function validateCalibrationInput(
     ]);
   }
 
+  let bindUnassignedCert = false;
   if (input.certificateId) {
     const cert = await db.certificate.findFirst({
       where: { id: input.certificateId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, equipmentId: true },
     });
     if (!cert) {
       throw new AppError('VALIDATION_FAILED', [{ field: 'certificateId', issue: 'not_found' }]);
     }
+    if (cert.equipmentId !== null && cert.equipmentId !== equipment.id) {
+      throw new AppError('VALIDATION_FAILED', [
+        { field: 'certificateId', issue: 'certificate_belongs_to_other_equipment' },
+      ]);
+    }
+    bindUnassignedCert = cert.equipmentId === null;
   }
 
   let nextDue = input.nextDueDate ?? null;
@@ -343,7 +351,37 @@ async function validateCalibrationInput(
       { field: 'nextDueDate', issue: 'must_be_on_or_after_performed_on' },
     ]);
   }
-  return { nextDueDate: nextDue };
+  return { nextDueDate: nextDue, bindUnassignedCert };
+}
+
+async function notifyQaManagersOfInvestigation(
+  tx: Prisma.TransactionClient,
+  params: {
+    investigationId: string;
+    equipmentCode: string;
+    equipmentName: string;
+    triggerResult: string;
+  },
+): Promise<void> {
+  const now = new Date();
+  const todayLocal = todayInTimeZone(now, getEnv().APP_TIME_ZONE);
+  const qaManagers = await tx.user.findMany({
+    where: { status: 'ACTIVE', deletedAt: null, role: { name: 'QA_MANAGER' } },
+    select: { id: true },
+  });
+  for (const qm of qaManagers) {
+    await queueNotificationIfAbsent(tx, {
+      recipientUserId: qm.id,
+      eventType: 'INVESTIGATION_OPENED',
+      entityType: 'investigation',
+      entityId: params.investigationId,
+      title: `Open investigation: ${params.equipmentCode}`,
+      body: `${params.triggerResult} investigation awaiting review for ${params.equipmentName} (${params.equipmentCode}).`,
+      channel: 'IN_APP',
+      dedupeKey: `INVESTIGATION_OPENED:${params.investigationId}:${qm.id}:${todayLocal}`,
+      now,
+    });
+  }
 }
 
 export async function recordCalibration(
@@ -357,10 +395,16 @@ export async function recordCalibration(
   });
   if (!equipment) throw new AppError('NOT_FOUND');
 
-  const { nextDueDate } = await validateCalibrationInput(db, equipment, input);
+  const { nextDueDate, bindUnassignedCert } = await validateCalibrationInput(db, equipment, input);
 
   const createdId = await db.$transaction(async (tx) => {
     const recordId = newUuidV7();
+    if (bindUnassignedCert && input.certificateId) {
+      await tx.certificate.update({
+        where: { id: input.certificateId },
+        data: { equipmentId },
+      });
+    }
     await tx.calibrationRecord.create({
       data: {
         id: recordId,
@@ -422,6 +466,12 @@ export async function recordCalibration(
         requestId: actor.requestId,
         summary: { equipmentId, calibrationRecordId: recordId, triggerResult: input.result },
       });
+      await notifyQaManagersOfInvestigation(tx, {
+        investigationId: invId,
+        equipmentCode: equipment.equipmentCode,
+        equipmentName: equipment.name,
+        triggerResult: input.result,
+      });
     }
 
     await recomputeEquipmentStatus(tx, equipmentId, {
@@ -454,10 +504,20 @@ export async function supersedeCalibrationRecord(
     throw new AppError('CONFLICT', [{ field: 'calibration', issue: 'already_superseded' }]);
   }
 
-  const { nextDueDate } = await validateCalibrationInput(db, original.equipment, input);
+  const { nextDueDate, bindUnassignedCert } = await validateCalibrationInput(
+    db,
+    original.equipment,
+    input,
+  );
 
   const createdId = await db.$transaction(async (tx) => {
     const newId = newUuidV7();
+    if (bindUnassignedCert && input.certificateId) {
+      await tx.certificate.update({
+        where: { id: input.certificateId },
+        data: { equipmentId: original.equipmentId },
+      });
+    }
     await tx.calibrationRecord.create({
       data: {
         id: newId,
@@ -521,6 +581,12 @@ export async function supersedeCalibrationRecord(
           fromSupersession: true,
         },
       });
+      await notifyQaManagersOfInvestigation(tx, {
+        investigationId: invId,
+        equipmentCode: original.equipment.equipmentCode,
+        equipmentName: original.equipment.name,
+        triggerResult: input.result,
+      });
     }
 
     await recomputeEquipmentStatus(tx, original.equipmentId, {
@@ -534,9 +600,15 @@ export async function supersedeCalibrationRecord(
   return getCalibrationById(createdId, db);
 }
 
-export async function listDueCalibrations(db: PrismaClient = getDb()) {
+export async function listDueCalibrations(
+  dbOrOptions: PrismaClient | { db?: PrismaClient; days?: number } = {},
+  maybeOptions: { days?: number } = {},
+) {
+  const isPrismaClient = '$transaction' in dbOrOptions;
+  const db = isPrismaClient ? dbOrOptions : (dbOrOptions.db ?? getDb());
+  const requestedDays = isPrismaClient ? maybeOptions.days : dbOrOptions.days;
   const settings = await db.companySettings.findUnique({ where: { id: 1 } });
-  const dueWindowDays = settings?.calibrationDueWindowDays ?? 14;
+  const dueWindowDays = requestedDays ?? settings?.calibrationDueWindowDays ?? 14;
   const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
   const cutoffIso = computeNextDueDate(todayLocal, dueWindowDays);
 

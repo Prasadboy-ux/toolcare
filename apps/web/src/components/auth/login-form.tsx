@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertCircle, Eye, EyeOff } from 'lucide-react';
+import { AlertCircle, CheckCircle2, Clock, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -8,13 +8,19 @@ import { buttonClasses } from '@/components/ui/button';
 import { FormField, inputClasses } from '@/components/ui/form-field';
 import { apiRequest } from '@/lib/api-client';
 
+interface LoginFormProps {
+  redirectTo?: string;
+  notice?: 'session_expired' | 'logged_out';
+}
+
 /**
- * Login form (UI_UX_GUIDELINES.md §11, AC-AUTH-01, AC-AUTH-02, AC-AUTH-04):
- * - Password visibility toggle updates input type and accessible label.
- * - Always displays generic error text ("Invalid credentials.").
- * - No registration link.
+ * Enterprise Login form:
+ * - Preserves adjacent keyboard tab stop from identifier -> password before optional controls.
+ * - Generic authentication failure responses (prevents username/email enumeration).
+ * - Displays safe session expiration / logout notices.
+ * - Never embeds sensitive auth details or credentials in frontend state.
  */
-export function LoginForm() {
+export function LoginForm({ redirectTo = '/dashboard', notice }: LoginFormProps) {
   const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -37,16 +43,54 @@ export function LoginForm() {
     setBusy(false);
 
     if (!res.ok) {
-      setError('Invalid credentials.');
+      if (res.status === 429 || res.error.code === 'RATE_LIMITED') {
+        setError('Too many sign-in attempts from this connection. Please wait and try again.');
+      } else {
+        setError('Invalid credentials.');
+      }
       return;
     }
-    router.push(res.data.redirectTo || '/dashboard');
+    const target =
+      res.data.state === 'ACTIVE'
+        ? redirectTo && redirectTo !== '/login'
+          ? redirectTo
+          : res.data.redirectTo || '/dashboard'
+        : res.data.redirectTo || '/mfa';
+    router.push(target);
     router.refresh();
   }
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4">
-      <h1 className="text-navy text-xl font-semibold">Sign in</h1>
+      <div className="flex items-center justify-between gap-2">
+        <div>
+          <h1 className="text-navy text-xl font-semibold">Sign in</h1>
+          <p className="text-muted mt-0.5 text-xs">
+            Access your authorized ToolCare laboratory workspace.
+          </p>
+        </div>
+        <LockKeyhole size={20} aria-hidden="true" className="text-royal shrink-0" />
+      </div>
+
+      {notice === 'session_expired' && !error ? (
+        <div
+          role="status"
+          className="bg-status-due-bg text-status-due flex items-start gap-2 rounded-lg p-3 text-sm font-medium"
+        >
+          <Clock size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>Your session expired due to inactivity. Sign in again to continue.</span>
+        </div>
+      ) : null}
+
+      {notice === 'logged_out' && !error ? (
+        <div
+          role="status"
+          className="bg-status-available-bg text-status-available flex items-start gap-2 rounded-lg p-3 text-sm font-medium"
+        >
+          <CheckCircle2 size={16} aria-hidden="true" className="mt-0.5 shrink-0" />
+          <span>You have been signed out cleanly.</span>
+        </div>
+      ) : null}
 
       {error ? (
         <div
@@ -88,7 +132,7 @@ export function LoginForm() {
             aria-label={showPassword ? 'Hide password' : 'Show password'}
             aria-pressed={showPassword}
             onClick={() => setShowPassword((prev) => !prev)}
-            className="text-muted hover:text-navy absolute end-0 top-0 inline-flex h-full w-11 items-center justify-center rounded-e-lg"
+            className="text-muted hover:text-navy absolute end-0 top-0 inline-flex h-full w-11 items-center justify-center rounded-e-lg transition-colors"
           >
             {showPassword ? (
               <EyeOff size={18} aria-hidden="true" />
@@ -103,11 +147,9 @@ export function LoginForm() {
         {busy ? 'Signing in…' : 'Sign in'}
       </button>
 
-      <div className="text-center">
-        <Link
-          href="/password-reset"
-          className="text-royal-strong text-sm font-medium hover:underline"
-        >
+      <div className="flex items-center justify-between pt-1 text-xs">
+        <span className="text-muted">Provisioned accounts only</span>
+        <Link href="/password-reset" className="text-royal-strong font-medium hover:underline">
           Forgot password?
         </Link>
       </div>
