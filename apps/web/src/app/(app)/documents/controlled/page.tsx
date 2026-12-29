@@ -1,6 +1,7 @@
 import { hasPermission } from '@toolcare/domain';
 import { ControlledDocumentsClient } from '@/components/documents/controlled-documents-client';
 import { PageHeader } from '@/components/ui/page-header';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getDb } from '@/server/db';
 import { getEnv } from '@/server/env';
 import { requireActiveSession } from '@/server/page-auth';
@@ -8,7 +9,10 @@ import { listControlledDocuments } from '@/server/qms-governance-service';
 
 export default async function ControlledDocumentsPage() {
   const session = await requireActiveSession('document:read');
-  const docs = await listControlledDocuments(getDb());
+  const docs = await listControlledDocuments({
+    db: getDb(),
+    scope: actorScopeFromSession(session),
+  });
 
   return (
     <div className="flex flex-col gap-6">

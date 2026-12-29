@@ -4,17 +4,19 @@ import Link from 'next/link';
 import { DepartmentSummaryTable } from '@/components/reports/department-summary-table';
 import { buttonClasses } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getDepartmentSummary } from '@/server/dashboard-service';
 import { getDb } from '@/server/db';
 import { requireActiveSession } from '@/server/page-auth';
 
 export default async function ReportsPage() {
   const session = await requireActiveSession('dashboard:read');
+  const scope = actorScopeFromSession(session);
   const db = getDb();
 
   const [rows, verifiedClauses, totalClauses, approvedBudgets, openNcs, verifiedChains] =
     await Promise.all([
-      getDepartmentSummary(),
+      getDepartmentSummary(db, undefined, scope),
       db.isoComplianceRequirement.count({ where: { implementationStatus: 'VERIFIED' } }),
       db.isoComplianceRequirement.count(),
       db.uncertaintyBudget.count({ where: { status: 'APPROVED' } }),

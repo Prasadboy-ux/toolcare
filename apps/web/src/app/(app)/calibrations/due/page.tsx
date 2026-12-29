@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { DueScheduleTable } from '@/components/calibrations/due-schedule-table';
 import { buttonClasses } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
+import { actorScopeFromSession } from '@/server/authorization';
 import { listDueCalibrations } from '@/server/calibration-service';
 import { requireActiveSession } from '@/server/page-auth';
 import { listSuppliers } from '@/server/traceability-service';
@@ -22,7 +23,7 @@ export default async function CalibrationsDuePage({
       : undefined;
 
   const [{ calibrationDueWindowDays, data }, suppliers] = await Promise.all([
-    listDueCalibrations({ days: overrideDays }),
+    listDueCalibrations({ days: overrideDays, scope: actorScopeFromSession(session) }),
     listSuppliers(),
   ]);
 

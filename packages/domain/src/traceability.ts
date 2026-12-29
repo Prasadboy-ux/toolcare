@@ -47,6 +47,7 @@ export interface TraceabilityLinkNodeInput {
     }[];
   } | null;
   readonly requiredQuantity?: string | null;
+  readonly requiredInstrumentCategory?: string | null;
   readonly requiredRangeMin?: number | null;
   readonly requiredRangeMax?: number | null;
   readonly referenceStandard: {
@@ -63,6 +64,70 @@ export interface TraceabilityLinkNodeInput {
 export interface TraceabilityEvaluationResult {
   readonly status: TraceabilityVerificationStatus;
   readonly issues: readonly TraceabilityIssue[];
+}
+
+/**
+ * Controlled scope equivalence groups (ILAC G8 / ISO 17025 6.5 & 6.6).
+ * Substring matching is never used: a provider scope only matches when the canonical
+ * quantity or instrument category belongs to the same controlled equivalence group.
+ * Labs must maintain their accredited scope text explicitly; unknown quantities require
+ * exact canonical equality.
+ */
+const SCOPE_EQUIVALENCE_GROUPS: readonly (readonly string[])[] = [
+  ['dimensional', 'dimension', 'length', 'linear', 'dimensional length'],
+  ['mass', 'weight', 'mass and weight'],
+  ['temperature', 'thermometry', 'temperature calibration'],
+  ['pressure', 'manometry', 'vacuum pressure'],
+  ['force', 'load', 'force load'],
+  ['electrical', 'dc voltage', 'ac voltage', 'voltage', 'current', 'resistance'],
+  ['time', 'frequency', 'time and frequency'],
+  ['torque', 'rotational torque'],
+  ['humidity', 'relative humidity', 'hygrometry'],
+  ['flow', 'fluid flow'],
+  ['acoustics', 'sound', 'acoustical'],
+];
+
+const SCOPE_GROUP_BY_CANONICAL = new Map<string, number>();
+SCOPE_EQUIVALENCE_GROUPS.forEach((group, index) => {
+  for (const alias of group) SCOPE_GROUP_BY_CANONICAL.set(alias, index);
+});
+
+function canonicalizeScopeText(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[/&,_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+}
+
+function sameControlledQuantity(a: string, b: string): boolean {
+  const ca = canonicalizeScopeText(a);
+  const cb = canonicalizeScopeText(b);
+  if (!ca || !cb) return false;
+  if (ca === cb) return true;
+  const ga = SCOPE_GROUP_BY_CANONICAL.get(ca);
+  const gb = SCOPE_GROUP_BY_CANONICAL.get(cb);
+  return ga !== undefined && ga === gb;
+}
+
+function isControlledScopeMatch(
+  node: TraceabilityLinkNodeInput,
+  scope: {
+    readonly quantityMeasured: string;
+    readonly instrumentCategory: string;
+  },
+): boolean {
+  const required = node.requiredQuantity ?? '';
+  if (sameControlledQuantity(required, scope.quantityMeasured)) return true;
+  if (sameControlledQuantity(required, scope.instrumentCategory)) return true;
+  if (
+    node.requiredInstrumentCategory &&
+    (sameControlledQuantity(node.requiredInstrumentCategory, scope.quantityMeasured) ||
+      sameControlledQuantity(node.requiredInstrumentCategory, scope.instrumentCategory))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function evaluateTraceabilityChain(
@@ -138,18 +203,14 @@ export function evaluateTraceabilityChain(
 
       const activeScopes = node.provider.scopes.filter((s) => s.isActive);
       if (node.requiredQuantity && activeScopes.length > 0) {
-        const qtyLower = node.requiredQuantity.trim().toLowerCase();
         const matchingScope = activeScopes.find((s) => {
-          const matchesQty =
-            s.quantityMeasured.toLowerCase().includes(qtyLower) ||
-            qtyLower.includes(s.quantityMeasured.toLowerCase()) ||
-            s.instrumentCategory.toLowerCase().includes(qtyLower);
-          if (!matchesQty) return false;
+          if (!isControlledScopeMatch(node, s)) return false;
+          const epsilon = 1e-9;
           if (
             node.requiredRangeMin !== undefined &&
             node.requiredRangeMin !== null &&
             s.minRange !== null &&
-            node.requiredRangeMin < s.minRange
+            node.requiredRangeMin < s.minRange - epsilon
           ) {
             return false;
           }
@@ -157,7 +218,7 @@ export function evaluateTraceabilityChain(
             node.requiredRangeMax !== undefined &&
             node.requiredRangeMax !== null &&
             s.maxRange !== null &&
-            node.requiredRangeMax > s.maxRange
+            node.requiredRangeMax > s.maxRange + epsilon
           ) {
             return false;
           }
@@ -167,7 +228,7 @@ export function evaluateTraceabilityChain(
           issues.push({
             code: 'OUTSIDE_ACCREDITED_SCOPE',
             severity: 'WARNING',
-            message: `Required parameter/range falls outside active verified scopes for "${node.provider.name}".`,
+            message: `Required parameter/range falls outside active verified scopes for "${node.provider.name}" (controlled quantity/category and range comparison).`,
           });
         }
       }

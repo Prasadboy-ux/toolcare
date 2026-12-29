@@ -1,11 +1,13 @@
 import {
   evaluateUncertaintyBudget,
   newUuidV7,
+  type EvaluatedUncertaintyCorrelationPair,
   type ProbabilityDistribution,
   type UncertaintyComponentInput,
   type UncertaintyComponentType,
+  type UncertaintyCorrelationPairInput,
 } from '@toolcare/domain';
-import type { PrismaClient } from '@toolcare/db';
+import type { Prisma, PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import type { AuditActor } from './master-data-service';
@@ -50,6 +52,12 @@ export async function listUncertaintyBudgets(db: PrismaClient = getDb()) {
     approvedByName: b.approvedBy?.fullName ?? null,
     approvedAt: b.approvedAt?.toISOString() ?? null,
     notes: b.notes,
+    correlationAssumption:
+      b.correlationAssumption ??
+      'Independent input quantities assumed (all pairwise correlation coefficients r_ij = 0 per JCGM 100:2008 §5.1.2).',
+    correlations: Array.isArray(b.correlationPairsJson)
+      ? (b.correlationPairsJson as unknown as EvaluatedUncertaintyCorrelationPair[])
+      : [],
     components: b.components.map((c) => ({
       id: c.id,
       symbol: c.symbol,
@@ -81,6 +89,8 @@ export async function createUncertaintyBudget(
     calculationMethodology: string;
     coverageProbabilityPct?: number;
     overrideCoverageFactorK?: number | null;
+    hasUnsupportedCovariance?: boolean;
+    correlations?: readonly UncertaintyCorrelationPairInput[];
     notes?: string | null;
     components: readonly UncertaintyComponentInput[];
   },
@@ -96,6 +106,8 @@ export async function createUncertaintyBudget(
       targetUnit: input.unit,
       coverageProbabilityPct: input.coverageProbabilityPct,
       overrideCoverageFactorK: input.overrideCoverageFactorK,
+      hasUnsupportedCovariance: input.hasUnsupportedCovariance,
+      correlations: input.correlations,
       components: input.components,
     });
   } catch (error) {
@@ -124,6 +136,8 @@ export async function createUncertaintyBudget(
         coverageFactorK: evaluated.coverageFactorK,
         coverageProbabilityPct: evaluated.coverageProbabilityPct,
         expandedUncertainty: evaluated.expandedUncertainty,
+        correlationPairsJson: evaluated.correlations as unknown as Prisma.InputJsonValue,
+        correlationAssumption: evaluated.correlationAssumption,
         versionNumber: 1,
         status: 'DRAFT',
         preparedByUserId: actor.id,
@@ -181,6 +195,9 @@ export async function approveUncertaintyBudget(
   if (existing.status !== 'DRAFT') {
     throw new AppError('CONFLICT', [{ field: 'status', issue: 'must_be_draft' }]);
   }
+  if (existing.preparedByUserId === actor.id) {
+    throw new AppError('FORBIDDEN', [{ field: 'approval', issue: 'self_approval_not_allowed' }]);
+  }
 
   const now = new Date();
   await db.$transaction(async (tx) => {
@@ -210,6 +227,9 @@ export async function reviseUncertaintyBudget(
   input: {
     notes?: string | null;
     coverageProbabilityPct?: number;
+    overrideCoverageFactorK?: number | null;
+    hasUnsupportedCovariance?: boolean;
+    correlations?: readonly UncertaintyCorrelationPairInput[];
     components: readonly UncertaintyComponentInput[];
   },
   db: PrismaClient = getDb(),
@@ -220,11 +240,28 @@ export async function reviseUncertaintyBudget(
     throw new AppError('CONFLICT', [{ field: 'status', issue: 'only_approved_can_be_revised' }]);
   }
 
-  const evaluated = evaluateUncertaintyBudget({
-    targetUnit: existing.unit,
-    coverageProbabilityPct: input.coverageProbabilityPct ?? Number(existing.coverageProbabilityPct),
-    components: input.components,
-  });
+  const inheritedCorrelations =
+    input.correlations ??
+    (Array.isArray(existing.correlationPairsJson)
+      ? (existing.correlationPairsJson as unknown as UncertaintyCorrelationPairInput[])
+      : undefined);
+
+  let evaluated;
+  try {
+    evaluated = evaluateUncertaintyBudget({
+      targetUnit: existing.unit,
+      coverageProbabilityPct:
+        input.coverageProbabilityPct ?? Number(existing.coverageProbabilityPct),
+      overrideCoverageFactorK: input.overrideCoverageFactorK,
+      hasUnsupportedCovariance: input.hasUnsupportedCovariance,
+      correlations: inheritedCorrelations,
+      components: input.components,
+    });
+  } catch (error) {
+    throw new AppError('VALIDATION_FAILED', [
+      { field: 'components', issue: error instanceof Error ? error.message : 'invalid_components' },
+    ]);
+  }
 
   const nextVersion = existing.versionNumber + 1;
   const baseCode = existing.budgetCode.replace(/-R\d+$/, '');
@@ -253,6 +290,8 @@ export async function reviseUncertaintyBudget(
         coverageFactorK: evaluated.coverageFactorK,
         coverageProbabilityPct: evaluated.coverageProbabilityPct,
         expandedUncertainty: evaluated.expandedUncertainty,
+        correlationPairsJson: evaluated.correlations as unknown as Prisma.InputJsonValue,
+        correlationAssumption: evaluated.correlationAssumption,
         versionNumber: nextVersion,
         status: 'DRAFT',
         preparedByUserId: actor.id,
@@ -329,6 +368,12 @@ export async function getUncertaintyBudgetById(id: string, db: PrismaClient = ge
     approvedByName: b.approvedBy?.fullName ?? null,
     approvedAt: b.approvedAt?.toISOString() ?? null,
     notes: b.notes,
+    correlationAssumption:
+      b.correlationAssumption ??
+      'Independent input quantities assumed (all pairwise correlation coefficients r_ij = 0 per JCGM 100:2008 §5.1.2).',
+    correlations: Array.isArray(b.correlationPairsJson)
+      ? (b.correlationPairsJson as unknown as EvaluatedUncertaintyCorrelationPair[])
+      : [],
     components: b.components.map((c) => ({
       id: c.id,
       symbol: c.symbol,

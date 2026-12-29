@@ -9,12 +9,20 @@ import {
   type CalibrationWorkflowMode,
 } from '@toolcare/domain';
 import type { PrismaClient } from '@toolcare/db';
+import {
+  assertEquipmentScope,
+  equipmentScopeWhere,
+  scopeFromActor,
+  type ActorAccessScope,
+} from './authorization';
 import { writeAuditLog } from './audit';
+import { assertApprovalPolicy } from './approval-policy-service';
 import { recomputeEquipmentStatus } from './calibration-service';
 import { getDb } from './db';
 import { dateOnlyToIso, isoToDateOnly } from './equipment-service';
 import type { AuditActor } from './master-data-service';
 import { AppError } from './route-guard';
+import { assertTraceabilityForApproval } from './traceability-service';
 
 /**
  * Phase 3 & ISO 7.1/7.3/7.4/7.7: Configurable 12-stage calibration request lifecycle,
@@ -26,51 +34,107 @@ interface StageHistoryEntry {
   timestamp: string;
   actorUserId: string;
   notes?: string | null;
+  traceabilitySnapshot?: unknown;
 }
 
-export async function listCalibrationRequests(db: PrismaClient = getDb()) {
+async function resolveActiveCalibrationRecordId(
+  db: PrismaClient,
+  rootRecordId: string,
+): Promise<{ id: string; result: string; isSuperseded: boolean }> {
+  let currentId = rootRecordId;
+  let currentResult = 'PASS';
+  let hopped = false;
+  for (let i = 0; i < 25; i++) {
+    const rec = await db.calibrationRecord.findUnique({
+      where: { id: currentId },
+      select: { id: true, result: true, supersededBy: { select: { id: true } } },
+    });
+    if (!rec) break;
+    currentResult = rec.result;
+    if (!rec.supersededBy) {
+      return { id: rec.id, result: currentResult, isSuperseded: hopped };
+    }
+    hopped = true;
+    currentId = rec.supersededBy.id;
+  }
+  return { id: currentId, result: currentResult, isSuperseded: hopped };
+}
+
+export async function listCalibrationRequests(
+  dbOrOptions: PrismaClient | { db?: PrismaClient; scope?: ActorAccessScope } = {},
+  scopeParam?: ActorAccessScope,
+) {
+  const isPrismaClient = '$transaction' in dbOrOptions;
+  const db = isPrismaClient ? dbOrOptions : (dbOrOptions.db ?? getDb());
+  const scope = isPrismaClient ? scopeParam : dbOrOptions.scope;
+  const eqScope = equipmentScopeWhere(scope);
+
   const rows = await db.calibrationRequest.findMany({
+    where: eqScope ? { equipment: eqScope } : {},
     include: {
       equipment: { select: { equipmentCode: true, name: true, currentStatus: true } },
       requestedBy: { select: { fullName: true } },
       assignedProvider: { select: { name: true, qualificationStatus: true } },
       approvedBy: { select: { fullName: true } },
       releasedBy: { select: { fullName: true } },
+      calibrationRecord: {
+        select: {
+          id: true,
+          result: true,
+          supersededBy: {
+            select: {
+              id: true,
+              result: true,
+              supersededBy: { select: { id: true, result: true } },
+            },
+          },
+        },
+      },
     },
     orderBy: { createdAt: 'desc' },
     take: 150,
   });
 
-  return rows.map((r) => ({
-    id: r.id,
-    requestCode: r.requestCode,
-    equipmentId: r.equipmentId,
-    equipmentCode: r.equipment.equipmentCode,
-    equipmentName: r.equipment.name,
-    workflowMode: r.workflowMode as CalibrationWorkflowMode,
-    currentStage: r.currentStage as CalibrationStage,
-    nextSuggestedStage: nextCalibrationStage(
-      r.currentStage as CalibrationStage,
-      r.workflowMode as CalibrationWorkflowMode,
-    ),
-    requestedByName: r.requestedBy.fullName,
-    assignedProviderId: r.assignedProviderId,
-    assignedProviderName: r.assignedProvider?.name ?? null,
-    requestedDueDate: dateOnlyToIso(r.requestedDueDate),
-    acceptanceRequirements: r.acceptanceRequirements,
-    samplingRequired: r.samplingRequired,
-    samplingNotes: r.samplingNotes,
-    intakeCondition: r.intakeCondition,
-    storageLocationNote: r.storageLocationNote,
-    dispatchTrackingRef: r.dispatchTrackingRef,
-    technicalReviewNotes: r.technicalReviewNotes,
-    approvedByName: r.approvedBy?.fullName ?? null,
-    releasedByName: r.releasedBy?.fullName ?? null,
-    releaseNotes: r.releaseNotes,
-    stageHistory: Array.isArray(r.stageHistory) ? r.stageHistory : [],
-    createdAt: r.createdAt.toISOString(),
-    updatedAt: r.updatedAt.toISOString(),
-  }));
+  return rows.map((r) => {
+    const leaf =
+      r.calibrationRecord?.supersededBy?.supersededBy ??
+      r.calibrationRecord?.supersededBy ??
+      r.calibrationRecord;
+    return {
+      id: r.id,
+      requestCode: r.requestCode,
+      equipmentId: r.equipmentId,
+      equipmentCode: r.equipment.equipmentCode,
+      equipmentName: r.equipment.name,
+      workflowMode: r.workflowMode as CalibrationWorkflowMode,
+      currentStage: r.currentStage as CalibrationStage,
+      nextSuggestedStage: nextCalibrationStage(
+        r.currentStage as CalibrationStage,
+        r.workflowMode as CalibrationWorkflowMode,
+      ),
+      requestedByName: r.requestedBy.fullName,
+      assignedProviderId: r.assignedProviderId,
+      assignedProviderName: r.assignedProvider?.name ?? null,
+      requestedDueDate: dateOnlyToIso(r.requestedDueDate),
+      acceptanceRequirements: r.acceptanceRequirements,
+      samplingRequired: r.samplingRequired,
+      samplingNotes: r.samplingNotes,
+      intakeCondition: r.intakeCondition,
+      storageLocationNote: r.storageLocationNote,
+      dispatchTrackingRef: r.dispatchTrackingRef,
+      technicalReviewNotes: r.technicalReviewNotes,
+      approvedByName: r.approvedBy?.fullName ?? null,
+      releasedByName: r.releasedBy?.fullName ?? null,
+      releaseNotes: r.releaseNotes,
+      calibrationRecordId: r.calibrationRecord?.id ?? null,
+      effectiveCalibrationRecordId: leaf?.id ?? null,
+      effectiveCalibrationResult: leaf?.result ?? null,
+      isRecordSuperseded: Boolean(r.calibrationRecord?.supersededBy),
+      stageHistory: Array.isArray(r.stageHistory) ? r.stageHistory : [],
+      createdAt: r.createdAt.toISOString(),
+      updatedAt: r.updatedAt.toISOString(),
+    };
+  });
 }
 
 export async function createCalibrationRequest(
@@ -90,11 +154,19 @@ export async function createCalibrationRequest(
 ): Promise<{ id: string; requestCode: string }> {
   const equipment = await db.equipment.findFirst({
     where: { id: input.equipmentId, deletedAt: null },
-    select: { id: true, equipmentCode: true, calibrationWorkflowMode: true },
+    select: {
+      id: true,
+      equipmentCode: true,
+      calibrationWorkflowMode: true,
+      departmentId: true,
+      ownerUserId: true,
+      custodianUserId: true,
+    },
   });
   if (!equipment) {
     throw new AppError('VALIDATION_FAILED', [{ field: 'equipmentId', issue: 'not_found' }]);
   }
+  assertEquipmentScope(scopeFromActor(actor), equipment);
   if (input.assignedProviderId) {
     const provider = await db.calibrationProvider.findFirst({
       where: { id: input.assignedProviderId, deletedAt: null },
@@ -165,8 +237,15 @@ export async function advanceCalibrationRequestStage(
   },
   db: PrismaClient = getDb(),
 ): Promise<{ currentStage: CalibrationStage }> {
-  const existing = await db.calibrationRequest.findUnique({ where: { id } });
+  const existing = await db.calibrationRequest.findUnique({
+    where: { id },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+      calibrationRecord: { select: { id: true } },
+    },
+  });
   if (!existing) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), existing.equipment);
 
   const fromStage = existing.currentStage as CalibrationStage;
   const mode = existing.workflowMode as CalibrationWorkflowMode;
@@ -177,6 +256,57 @@ export async function advanceCalibrationRequestStage(
         issue: `invalid_transition_from_${fromStage}_to_${input.targetStage}`,
       },
     ]);
+  }
+
+  // F-016: segregation of duties (ISO/IEC 17025 impartiality/integrity).
+  if (input.targetStage === 'TECHNICAL_REVIEWED' && actor.id === existing.requestedByUserId) {
+    throw new AppError('FORBIDDEN', [
+      { field: 'technicalReviewer', issue: 'must_be_independent_of_requester' },
+    ]);
+  }
+  if (input.targetStage === 'APPROVED') {
+    if (actor.id === existing.requestedByUserId) {
+      throw new AppError('FORBIDDEN', [
+        { field: 'approval', issue: 'must_be_independent_of_requester' },
+      ]);
+    }
+    if (existing.technicalReviewerId && actor.id === existing.technicalReviewerId) {
+      throw new AppError('FORBIDDEN', [
+        { field: 'approval', issue: 'must_be_independent_of_technical_reviewer' },
+      ]);
+    }
+  }
+  if (input.targetStage === 'RELEASED') {
+    if (actor.id === existing.requestedByUserId) {
+      throw new AppError('FORBIDDEN', [
+        { field: 'release', issue: 'must_be_independent_of_requester' },
+      ]);
+    }
+    if (existing.approvedByUserId && actor.id === existing.approvedByUserId) {
+      throw new AppError('FORBIDDEN', [
+        { field: 'release', issue: 'must_be_independent_of_approver' },
+      ]);
+    }
+  }
+
+  // Configurable laboratory policies (competency / MFA) for independent review, approval, release.
+  if (input.targetStage === 'TECHNICAL_REVIEWED') {
+    await assertApprovalPolicy(actor.id, 'TECHNICAL_REVIEW', db);
+  } else if (input.targetStage === 'APPROVED') {
+    await assertApprovalPolicy(actor.id, 'APPROVAL', db);
+  } else if (input.targetStage === 'RELEASED') {
+    await assertApprovalPolicy(actor.id, 'RELEASE', db);
+  }
+
+  // F-009 & F-020: metrological traceability validates the latest non-superseded record on approval/release.
+  let traceabilitySnapshot: unknown = null;
+  if (
+    (input.targetStage === 'APPROVED' || input.targetStage === 'RELEASED') &&
+    existing.calibrationRecord
+  ) {
+    const activeRecord = await resolveActiveCalibrationRecordId(db, existing.calibrationRecord.id);
+    const gate = await assertTraceabilityForApproval(actor, activeRecord.id, input.notes, db);
+    traceabilitySnapshot = gate.snapshot;
   }
 
   const now = new Date();
@@ -190,6 +320,7 @@ export async function advanceCalibrationRequestStage(
       timestamp: now.toISOString(),
       actorUserId: actor.id,
       notes: input.notes?.trim() || null,
+      ...(traceabilitySnapshot ? { traceabilitySnapshot } : {}),
     },
   ];
 
@@ -230,7 +361,11 @@ export async function advanceCalibrationRequestStage(
       entityId: id,
       ipAddress: actor.ipAddress,
       requestId: actor.requestId,
-      summary: { fromStage, toStage: input.targetStage },
+      summary: {
+        fromStage,
+        toStage: input.targetStage,
+        ...(traceabilitySnapshot ? { traceabilitySnapshot } : {}),
+      },
     });
   });
 
@@ -255,10 +390,20 @@ export async function bulkScheduleCalibrations(
 
   const equipments = await db.equipment.findMany({
     where: { id: { in: uniqueIds }, deletedAt: null },
-    select: { id: true, equipmentCode: true },
+    select: {
+      id: true,
+      equipmentCode: true,
+      departmentId: true,
+      ownerUserId: true,
+      custodianUserId: true,
+    },
   });
   if (equipments.length !== uniqueIds.length) {
     throw new AppError('VALIDATION_FAILED', [{ field: 'equipmentIds', issue: 'some_not_found' }]);
+  }
+  const actorScope = scopeFromActor(actor);
+  for (const eq of equipments) {
+    assertEquipmentScope(actorScope, eq);
   }
 
   const now = new Date();
@@ -304,7 +449,11 @@ export async function bulkScheduleCalibrations(
   return { createdCount: requestCodes.length, requestCodes };
 }
 
-export async function getIlacG24Recommendation(equipmentId: string, db: PrismaClient = getDb()) {
+export async function getIlacG24Recommendation(
+  equipmentId: string,
+  db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
+) {
   const eq = await db.equipment.findFirst({
     where: { id: equipmentId, deletedAt: null },
     select: {
@@ -313,9 +462,13 @@ export async function getIlacG24Recommendation(equipmentId: string, db: PrismaCl
       calibrationIntervalDays: true,
       intervalJustification: true,
       ilacG24ReviewDate: true,
+      departmentId: true,
+      ownerUserId: true,
+      custodianUserId: true,
     },
   });
   if (!eq) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scope, eq);
 
   const records = await db.calibrationRecord.findMany({
     where: { equipmentId, supersededBy: { is: null } },
@@ -341,11 +494,15 @@ export async function getIlacG24Recommendation(equipmentId: string, db: PrismaCl
 }
 
 export async function listIntermediateChecks(
-  params: { equipmentId?: string } = {},
+  params: { equipmentId?: string; scope?: ActorAccessScope } = {},
   db: PrismaClient = getDb(),
 ) {
+  const eqScope = equipmentScopeWhere(params.scope);
   const rows = await db.intermediateCheck.findMany({
-    where: params.equipmentId ? { equipmentId: params.equipmentId } : {},
+    where: {
+      ...(params.equipmentId ? { equipmentId: params.equipmentId } : {}),
+      ...(eqScope ? { equipment: eqScope } : {}),
+    },
     include: {
       equipment: { select: { equipmentCode: true, name: true } },
       referenceStandard: { select: { standardCode: true, name: true } },
@@ -392,9 +549,16 @@ export async function createIntermediateCheck(
 ): Promise<{ id: string; passed: boolean; driftValue: number }> {
   const eq = await db.equipment.findFirst({
     where: { id: input.equipmentId, deletedAt: null },
-    select: { id: true, equipmentCode: true },
+    select: {
+      id: true,
+      equipmentCode: true,
+      departmentId: true,
+      ownerUserId: true,
+      custodianUserId: true,
+    },
   });
   if (!eq) throw new AppError('VALIDATION_FAILED', [{ field: 'equipmentId', issue: 'not_found' }]);
+  assertEquipmentScope(scopeFromActor(actor), eq);
   if (input.toleranceLimit <= 0) {
     throw new AppError('VALIDATION_FAILED', [
       { field: 'toleranceLimit', issue: 'must_be_positive' },
@@ -442,12 +606,17 @@ export { CALIBRATION_STAGES };
 export async function listMeasurementObservations(
   calibrationRecordId: string,
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ) {
   const cal = await db.calibrationRecord.findUnique({
     where: { id: calibrationRecordId },
-    select: { id: true },
+    select: {
+      id: true,
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
   });
   if (!cal) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scope, cal.equipment);
 
   const rows = await db.measurementObservation.findMany({
     where: { calibrationRecordId },
@@ -489,9 +658,29 @@ export async function addMeasurementObservation(
 ): Promise<{ id: string; measurementError: number }> {
   const cal = await db.calibrationRecord.findUnique({
     where: { id: calibrationRecordId },
-    select: { id: true, equipmentId: true },
+    select: {
+      id: true,
+      equipmentId: true,
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+      supersededBy: { select: { id: true } },
+    },
   });
   if (!cal) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), cal.equipment);
+  if (cal.supersededBy) {
+    throw new AppError('CONFLICT', [{ field: 'calibrationRecord', issue: 'superseded' }]);
+  }
+  if (
+    input.toleranceMin !== undefined &&
+    input.toleranceMin !== null &&
+    input.toleranceMax !== undefined &&
+    input.toleranceMax !== null &&
+    input.toleranceMin > input.toleranceMax
+  ) {
+    throw new AppError('VALIDATION_FAILED', [
+      { field: 'toleranceMin', issue: 'must_be_less_than_or_equal_to_toleranceMax' },
+    ]);
+  }
 
   const measurementError = Number((input.measuredValue - input.nominalValue).toFixed(8));
   const id = newUuidV7();
@@ -547,9 +736,13 @@ export async function saveIlacG24IntervalReview(
       calibrationRequired: true,
       calibrationIntervalDays: true,
       lastCalibrationDate: true,
+      departmentId: true,
+      ownerUserId: true,
+      custodianUserId: true,
     },
   });
   if (!eq) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), eq);
 
   const records = await db.calibrationRecord.findMany({
     where: { equipmentId, supersededBy: { is: null } },

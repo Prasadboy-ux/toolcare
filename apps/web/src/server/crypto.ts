@@ -71,8 +71,19 @@ function getMfaKey(): Buffer {
   return Buffer.from(getEnv().MFA_ENCRYPTION_KEY, 'base64');
 }
 
+function getPreviousMfaKey(): Buffer | null {
+  const prev = getEnv().MFA_ENCRYPTION_KEY_PREVIOUS;
+  return prev ? Buffer.from(prev, 'base64') : null;
+}
+
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
+
+function decryptWithKey(key: Buffer, iv: Buffer, tag: Buffer, ciphertext: Buffer): string {
+  const decipher = createDecipheriv('aes-256-gcm', key, iv);
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+}
 
 /** Encrypts a UTF-8 secret with AES-256-GCM. Format: [12B IV][16B auth tag][ciphertext]. */
 export function encryptSecret(plaintext: string): Uint8Array<ArrayBuffer> {
@@ -95,7 +106,17 @@ export function decryptSecret(encrypted: Uint8Array): string {
   const iv = buf.subarray(0, IV_BYTES);
   const tag = buf.subarray(IV_BYTES, IV_BYTES + TAG_BYTES);
   const ciphertext = buf.subarray(IV_BYTES + TAG_BYTES);
-  const decipher = createDecipheriv('aes-256-gcm', getMfaKey(), iv);
-  decipher.setAuthTag(tag);
-  return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+  try {
+    return decryptWithKey(getMfaKey(), iv, tag, ciphertext);
+  } catch (primaryError) {
+    const prevKey = getPreviousMfaKey();
+    if (!prevKey) throw primaryError;
+    return decryptWithKey(prevKey, iv, tag, ciphertext);
+  }
+}
+
+/** Re-encrypts an existing ciphertext under the active primary MFA encryption key during rotation. */
+export function rotateEncryptedSecret(encrypted: Uint8Array): Uint8Array<ArrayBuffer> {
+  const plaintext = decryptSecret(encrypted);
+  return encryptSecret(plaintext);
 }

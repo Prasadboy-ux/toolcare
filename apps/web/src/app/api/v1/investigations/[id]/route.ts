@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { getInvestigationById, updateInvestigationNotes } from '@/server/calibration-service';
 import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
 
@@ -11,9 +12,9 @@ const patchSchema = z.object({
 
 export const GET = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'investigation:read' },
-  async ({ params, requestId }) => {
+  async ({ params, session, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    const data = await getInvestigationById(params.id);
+    const data = await getInvestigationById(params.id, undefined, actorScopeFromSession(session));
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -27,7 +28,7 @@ export const PATCH = defineApiRoute<{ id: string }>(
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const body = await parseJsonBody(request, patchSchema);
     const data = await updateInvestigationNotes(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
       body,
     );

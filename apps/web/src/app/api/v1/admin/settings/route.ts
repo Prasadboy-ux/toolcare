@@ -7,6 +7,8 @@ const updateSchema = z.object({
   calibrationDueWindowDays: z.number().int().min(1).max(365).optional(),
   reminderWindowDays: z.array(z.number().int().min(1).max(365)).min(1).max(6).optional(),
   requireCertificateOnCalibration: z.boolean().optional(),
+  requireCompetencyForApproval: z.boolean().optional(),
+  requireMfaForApproval: z.boolean().optional(),
   retentionYears: z.number().int().min(1).max(50).optional(),
   reminderSendHourLocal: z.number().int().min(0).max(23).optional(),
 });

@@ -1,4 +1,5 @@
 import { isUuid } from '@toolcare/domain';
+import { scopedActor } from '@/server/authorization';
 import { downloadCertificateStream } from '@/server/certificates-service';
 import { attachmentContentDisposition } from '@/server/file-validation';
 import { AppError, defineApiRoute } from '@/server/route-guard';
@@ -8,7 +9,7 @@ export const GET = defineApiRoute<{ id: string }>(
   async ({ params, session, ipAddress, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const file = await downloadCertificateStream(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
     );
     return new Response(file.stream, {

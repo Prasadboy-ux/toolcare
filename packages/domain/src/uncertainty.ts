@@ -105,6 +105,21 @@ export interface UncertaintyComponentInput {
   readonly sourceReference?: string | null;
 }
 
+export interface UncertaintyCorrelationPairInput {
+  readonly symbolA: string;
+  readonly symbolB: string;
+  readonly coefficientR: number;
+  readonly justification?: string | null;
+}
+
+export interface EvaluatedUncertaintyCorrelationPair {
+  readonly symbolA: string;
+  readonly symbolB: string;
+  readonly coefficientR: number;
+  readonly covarianceContribution: number;
+  readonly justification: string | null;
+}
+
 export interface EvaluatedUncertaintyComponent {
   readonly symbol: string;
   readonly description: string;
@@ -129,6 +144,10 @@ export interface UncertaintyBudgetEvaluation {
   readonly coverageFactorK: number;
   readonly expandedUncertainty: number;
   readonly roundedExpandedUncertainty: number;
+  readonly hasCorrelatedComponents: boolean;
+  readonly covarianceVarianceTerm: number;
+  readonly correlationAssumption: string;
+  readonly correlations: readonly EvaluatedUncertaintyCorrelationPair[];
   readonly components: readonly EvaluatedUncertaintyComponent[];
 }
 
@@ -242,48 +261,116 @@ export function evaluateUncertaintyBudget(input: {
   readonly targetUnit: string;
   readonly coverageProbabilityPct?: number;
   readonly overrideCoverageFactorK?: number | null;
+  readonly hasUnsupportedCovariance?: boolean;
+  readonly correlations?: readonly UncertaintyCorrelationPairInput[];
   readonly components: readonly UncertaintyComponentInput[];
 }): UncertaintyBudgetEvaluation {
   const targetUnit = input.targetUnit.trim();
   if (!targetUnit) {
     throw new Error('Target measurand unit is required.');
   }
+  if (input.hasUnsupportedCovariance) {
+    throw new Error(
+      'Unsupported non-pairwise or nonlinear covariance flagged: validate externally (e.g. JCGM 101 Monte Carlo) rather than using the analytical linear GUM evaluator.',
+    );
+  }
   if (input.components.length === 0) {
     throw new Error('At least one uncertainty component is required.');
   }
   const coverageProbabilityPct = input.coverageProbabilityPct ?? 95.45;
 
+  const seenSymbols = new Set<string>();
   const evaluatedRaw = input.components.map((comp) => {
+    const symbol = comp.symbol.trim();
+    if (!symbol) {
+      throw new Error('Every uncertainty component requires a non-empty symbol.');
+    }
+    if (seenSymbols.has(symbol)) {
+      throw new Error(`Duplicate uncertainty component symbol: ${symbol}.`);
+    }
+    seenSymbols.add(symbol);
+
     if (!Number.isFinite(comp.inputValue) || comp.inputValue < 0) {
-      throw new Error(`Component ${comp.symbol}: inputValue must be finite and >= 0.`);
+      throw new Error(`Component ${symbol}: inputValue must be finite and >= 0.`);
     }
     const divisor = comp.divisor ?? defaultDivisorForDistribution(comp.distribution);
     if (!Number.isFinite(divisor) || divisor <= 0) {
-      throw new Error(`Component ${comp.symbol}: divisor must be finite and > 0.`);
+      throw new Error(`Component ${symbol}: divisor must be finite and > 0.`);
     }
     const sensitivityCoeff = comp.sensitivityCoeff ?? 1;
     if (!Number.isFinite(sensitivityCoeff)) {
-      throw new Error(`Component ${comp.symbol}: sensitivityCoeff must be finite.`);
+      throw new Error(`Component ${symbol}: sensitivityCoeff must be finite.`);
     }
     const dof = comp.degreesOfFreedom ?? null;
     if (dof !== null && (!Number.isFinite(dof) || dof <= 0)) {
-      throw new Error(`Component ${comp.symbol}: degreesOfFreedom must be > 0 when finite.`);
+      throw new Error(`Component ${symbol}: degreesOfFreedom must be > 0 when finite.`);
     }
 
     const convertedInput = convertUncertaintyUnit(comp.inputValue, comp.unit, targetUnit);
-    const stdUnc = Math.abs(sensitivityCoeff) * (convertedInput / divisor);
+    const signedStdUnc = sensitivityCoeff * (convertedInput / divisor);
+    const stdUnc = Math.abs(signedStdUnc);
     return {
       comp,
+      symbol,
       convertedInput,
       divisor,
       sensitivityCoeff,
       dof,
+      signedStdUnc,
       stdUnc,
     };
   });
 
+  const rawBySymbol = new Map(evaluatedRaw.map((item) => [item.symbol, item]));
+  const seenPairs = new Set<string>();
+  const evaluatedCorrelations: EvaluatedUncertaintyCorrelationPair[] = (
+    input.correlations ?? []
+  ).map((pair) => {
+    const symbolA = pair.symbolA.trim();
+    const symbolB = pair.symbolB.trim();
+    if (!symbolA || !symbolB || symbolA === symbolB) {
+      throw new Error('Correlation pair requires two distinct component symbols.');
+    }
+    const compA = rawBySymbol.get(symbolA);
+    const compB = rawBySymbol.get(symbolB);
+    if (!compA || !compB) {
+      throw new Error(
+        `Correlation pair references unknown component symbol (${symbolA}, ${symbolB}).`,
+      );
+    }
+    if (!Number.isFinite(pair.coefficientR) || pair.coefficientR < -1 || pair.coefficientR > 1) {
+      throw new Error(
+        `Correlation (${symbolA}, ${symbolB}): coefficientR must be finite within [-1, 1].`,
+      );
+    }
+    const canonicalPairKey = [symbolA, symbolB].sort().join('\u0000');
+    if (seenPairs.has(canonicalPairKey)) {
+      throw new Error(`Duplicate correlation pair for (${symbolA}, ${symbolB}).`);
+    }
+    seenPairs.add(canonicalPairKey);
+
+    const covContribution = 2 * compA.signedStdUnc * compB.signedStdUnc * pair.coefficientR;
+    return {
+      symbolA,
+      symbolB,
+      coefficientR: Number(pair.coefficientR.toFixed(6)),
+      covarianceContribution: Number(covContribution.toFixed(12)),
+      justification: pair.justification?.trim() || null,
+    };
+  });
+
   const varianceSum = evaluatedRaw.reduce((sum, item) => sum + item.stdUnc * item.stdUnc, 0);
-  const combinedUncertainty = Math.sqrt(varianceSum);
+  const covarianceVarianceTerm = evaluatedCorrelations.reduce(
+    (sum, item) => sum + item.covarianceContribution,
+    0,
+  );
+  const totalVariance = varianceSum + covarianceVarianceTerm;
+  if (totalVariance < -1e-18) {
+    throw new Error(
+      'Inconsistent correlation matrix: total combined variance (sum u_i^2 + covariance) is negative.',
+    );
+  }
+  const combinedUncertainty = Math.sqrt(Math.max(0, totalVariance));
 
   // Welch-Satterthwaite effective degrees of freedom
   const denominator = evaluatedRaw.reduce((sum, item) => {
@@ -311,9 +398,13 @@ export function evaluateUncertaintyBudget(input: {
   }
 
   const expandedUncertainty = coverageFactorK * combinedUncertainty;
+  const hasCorrelatedComponents = evaluatedCorrelations.length > 0;
+  const correlationAssumption = hasCorrelatedComponents
+    ? 'JCGM 100:2008 §5.2.2 pairwise covariance applied (u_c^2 = sum u_i^2 + 2*sum u_i*u_j*r_ij). Welch-Satterthwaite v_eff uses approximate component independence unless k is explicitly overridden.'
+    : 'Independent input quantities assumed (all pairwise correlation coefficients r_ij = 0 per JCGM 100:2008 §5.1.2).';
 
   const components: EvaluatedUncertaintyComponent[] = evaluatedRaw.map((item) => ({
-    symbol: item.comp.symbol.trim(),
+    symbol: item.symbol,
     description: item.comp.description.trim(),
     componentType: item.comp.componentType,
     distribution: item.comp.distribution,
@@ -337,6 +428,10 @@ export function evaluateUncertaintyBudget(input: {
     coverageFactorK,
     expandedUncertainty: Number(expandedUncertainty.toFixed(8)),
     roundedExpandedUncertainty: roundUncertainty(expandedUncertainty, 2),
+    hasCorrelatedComponents,
+    covarianceVarianceTerm: Number(covarianceVarianceTerm.toFixed(12)),
+    correlationAssumption,
+    correlations: evaluatedCorrelations,
     components,
   };
 }

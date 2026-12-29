@@ -97,4 +97,32 @@ describe('CSRF double-submit protection', () => {
       }),
     ).toBe(false);
   });
+
+  it('accepts CSRF tokens signed under previous HMAC secret during SESSION_SECRET rotation (F-024)', async () => {
+    const previousSecret = 'previous-session-signing-secret-0123456789abcdef';
+    const nextSecret = 'next-active-session-signing-secret-9876543210fedcba';
+    const rotatedToken = await generateCsrfTokenAsync(previousSecret);
+
+    const req = new Request('https://toolcare.example.com/api', {
+      headers: {
+        cookie: `${CSRF_COOKIE_NAME_PROD}=${rotatedToken}`,
+        [CSRF_HEADER_NAME]: rotatedToken,
+      },
+    });
+
+    expect(
+      await verifyCsrfTokenAsync(req, {
+        isProduction: true,
+        hmacSecret: nextSecret,
+      }),
+    ).toBe(false);
+
+    expect(
+      await verifyCsrfTokenAsync(req, {
+        isProduction: true,
+        hmacSecret: nextSecret,
+        previousHmacSecret: previousSecret,
+      }),
+    ).toBe(true);
+  });
 });

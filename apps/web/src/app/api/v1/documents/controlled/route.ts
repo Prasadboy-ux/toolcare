@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CONTROLLED_DOC_TYPES } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { getEnv } from '@/server/env';
 import { createControlledDocument, listControlledDocuments } from '@/server/qms-governance-service';
 import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
@@ -17,8 +18,8 @@ const jsonSchema = z.object({
 
 export const GET = defineApiRoute(
   { auth: 'session', permission: 'document:read' },
-  async ({ requestId }) => {
-    const data = await listControlledDocuments();
+  async ({ session, requestId }) => {
+    const data = await listControlledDocuments({ scope: actorScopeFromSession(session) });
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -67,10 +68,10 @@ export const POST = defineApiRoute(
           declaredMimeType: file.type || null,
         };
       }
-      const data = await createControlledDocument(
-        { id: session.user.id, ipAddress, requestId },
-        { ...parsed.data, attachment },
-      );
+      const data = await createControlledDocument(scopedActor(session, ipAddress, requestId), {
+        ...parsed.data,
+        attachment,
+      });
       return Response.json(
         { data },
         { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -78,10 +79,7 @@ export const POST = defineApiRoute(
     }
 
     const body = await parseJsonBody(request, jsonSchema);
-    const data = await createControlledDocument(
-      { id: session.user.id, ipAddress, requestId },
-      body,
-    );
+    const data = await createControlledDocument(scopedActor(session, ipAddress, requestId), body);
     return Response.json(
       { data },
       { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

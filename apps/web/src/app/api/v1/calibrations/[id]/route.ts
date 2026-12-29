@@ -1,4 +1,5 @@
 import { isUuid } from '@toolcare/domain';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getCalibrationById } from '@/server/calibration-service';
 import { requestIdFrom } from '@/server/http';
 import { AppError, defineApiRoute } from '@/server/route-guard';
@@ -26,9 +27,9 @@ function methodNotAllowed(request: Request): Response {
 
 export const GET = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'calibration:read' },
-  async ({ params, requestId }) => {
+  async ({ params, session, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    const data = await getCalibrationById(params.id);
+    const data = await getCalibrationById(params.id, undefined, actorScopeFromSession(session));
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

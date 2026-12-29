@@ -6,6 +6,19 @@ import { reviseUncertaintyBudget } from '@/server/uncertainty-service';
 const reviseSchema = z.object({
   notes: z.string().trim().max(2000).nullable().optional(),
   coverageProbabilityPct: z.number().min(68).max(99.9).optional(),
+  overrideCoverageFactorK: z.number().positive().max(20).nullable().optional(),
+  hasUnsupportedCovariance: z.boolean().optional(),
+  correlations: z
+    .array(
+      z.object({
+        symbolA: z.string().trim().min(1).max(30),
+        symbolB: z.string().trim().min(1).max(30),
+        coefficientR: z.number().finite().min(-1).max(1),
+        justification: z.string().trim().max(250).nullable().optional(),
+      }),
+    )
+    .max(60)
+    .optional(),
   components: z
     .array(
       z.object({

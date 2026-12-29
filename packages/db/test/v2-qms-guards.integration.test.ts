@@ -7,6 +7,7 @@ import { newUuidV7 } from '@toolcare/domain';
 config({ path: path.resolve(import.meta.dirname, '../../../.env'), quiet: true });
 
 const PERMISSION_DENIED = '42501';
+const CHECK_VIOLATION = '23514';
 
 async function sqlState(
   client: pg.Client,
@@ -25,6 +26,7 @@ describe('V2 ISO/IEC 17025 immutability triggers and least-privilege grants', ()
   let app: pg.Client;
   let migrator: pg.Client;
   let userId: string;
+  let approverId: string;
   let deptId: string;
   let locId: string;
   let catId: string;
@@ -43,6 +45,7 @@ describe('V2 ISO/IEC 17025 immutability triggers and least-privilege grants', ()
     await migrator.connect();
 
     userId = newUuidV7();
+    approverId = newUuidV7();
     deptId = newUuidV7();
     locId = newUuidV7();
     catId = newUuidV7();
@@ -66,8 +69,17 @@ describe('V2 ISO/IEC 17025 immutability triggers and least-privilege grants', ()
 
     await migrator.query(
       `INSERT INTO users (id, username, email, full_name, password_hash, status, role_id, updated_at)
-       VALUES ($1, $2, $3, 'V2 Guard User', 'hash', 'ACTIVE', $4, now())`,
-      [userId, `v2g-${userId.slice(-6)}`, `v2g-${userId.slice(-6)}@example.com`, roleId],
+       VALUES ($1, $2, $3, 'V2 Guard User', 'hash', 'ACTIVE', $4, now()),
+              ($5, $6, $7, 'V2 Guard Approver', 'hash', 'ACTIVE', $4, now())`,
+      [
+        userId,
+        `v2g-${userId.slice(-6)}`,
+        `v2g-${userId.slice(-6)}@example.com`,
+        roleId,
+        approverId,
+        `v2a-${approverId.slice(-6)}`,
+        `v2a-${approverId.slice(-6)}@example.com`,
+      ],
     );
     await migrator.query(
       `INSERT INTO departments (id, code, name, updated_at) VALUES ($1, $2, 'V2 Guard Dept', now())`,
@@ -118,7 +130,7 @@ describe('V2 ISO/IEC 17025 immutability triggers and least-privilege grants', ()
     );
     await app.query(
       `UPDATE uncertainty_budgets SET status = 'APPROVED', approved_by_user_id = $2, approved_at = now() WHERE id = $1`,
-      [budgetId, userId],
+      [budgetId, approverId],
     );
   });
 
@@ -191,5 +203,81 @@ describe('V2 ISO/IEC 17025 immutability triggers and least-privilege grants', ()
 
   it('blocks DELETE on ISO compliance requirements for toolcare_app', async () => {
     expect(await sqlState(app, `DELETE FROM iso_compliance_requirements`)).toBe(PERMISSION_DENIED);
+  });
+
+  it('F-032/F-033/F-018: enforces uncertainty no-self-approval, investigation no-self-decision, calibration date ordering, and metrology bounds in Postgres CHECK constraints', async () => {
+    const draftBudgetId = newUuidV7();
+    await app.query(
+      `INSERT INTO uncertainty_budgets (id, budget_code, title, measurand, unit, method_procedure_ref, calculation_methodology, combined_uncertainty, effective_dof, coverage_factor_k, coverage_probability_pct, expanded_uncertainty, status, prepared_by_user_id, updated_at)
+       VALUES ($1, $2, 'Self Check Budget', 'DC V', 'V', 'SOP-1', 'GUM', 0.002, 50, 2.0, 95, 0.004, 'DRAFT', $3, now())`,
+      [draftBudgetId, `UB-CHK-${draftBudgetId.slice(-6)}`, userId],
+    );
+    expect(
+      await sqlState(
+        app,
+        `UPDATE uncertainty_budgets SET status = 'APPROVED', approved_by_user_id = $2, approved_at = now() WHERE id = $1`,
+        [draftBudgetId, userId],
+      ),
+    ).toBe(CHECK_VIOLATION);
+
+    expect(
+      await sqlState(
+        app,
+        `INSERT INTO calibration_records (id, equipment_id, performed_on, next_due_date, result, performed_by_type, performed_by_name, recorded_by_user_id)
+         VALUES ($1, $2, '2026-06-01', '2026-05-01', 'PASS', 'INTERNAL', 'Lab', $3)`,
+        [newUuidV7(), eqId, userId],
+      ),
+    ).toBe(CHECK_VIOLATION);
+
+    expect(
+      await sqlState(
+        app,
+        `INSERT INTO calibration_records (id, equipment_id, performed_on, result, performed_by_type, performed_by_name, humidity_pct, recorded_by_user_id)
+         VALUES ($1, $2, '2026-06-01', 'PASS', 'INTERNAL', 'Lab', 120, $3)`,
+        [newUuidV7(), eqId, userId],
+      ),
+    ).toBe(CHECK_VIOLATION);
+
+    expect(
+      await sqlState(
+        app,
+        `INSERT INTO calibration_records (id, equipment_id, performed_on, result, performed_by_type, performed_by_name, temperature_c, recorded_by_user_id)
+         VALUES ($1, $2, '2026-06-01', 'PASS', 'INTERNAL', 'Lab', -150, $3)`,
+        [newUuidV7(), eqId, userId],
+      ),
+    ).toBe(CHECK_VIOLATION);
+
+    expect(
+      await sqlState(
+        app,
+        `INSERT INTO measurement_observations (id, calibration_record_id, point_label, nominal_value, measured_value, unit, tolerance_min, tolerance_max, passed)
+         VALUES ($1, $2, 'Bad Tol', 10, 10, 'mm', 12, 8, false)`,
+        [newUuidV7(), calId],
+      ),
+    ).toBe(CHECK_VIOLATION);
+
+    expect(
+      await sqlState(
+        app,
+        `INSERT INTO measurement_observations (id, calibration_record_id, point_label, nominal_value, measured_value, unit, expanded_uncertainty, passed)
+         VALUES ($1, $2, 'Neg U', 10, 10, 'mm', -0.01, true)`,
+        [newUuidV7(), calId],
+      ),
+    ).toBe(CHECK_VIOLATION);
+
+    const badCalId = newUuidV7();
+    await app.query(
+      `INSERT INTO calibration_records (id, equipment_id, performed_on, result, performed_by_type, performed_by_name, recorded_by_user_id)
+       VALUES ($1, $2, '2026-06-01', 'FAIL', 'INTERNAL', 'Lab', $3)`,
+      [badCalId, eqId, userId],
+    );
+    expect(
+      await sqlState(
+        app,
+        `INSERT INTO investigations (id, equipment_id, calibration_record_id, trigger_result, status, decision, decision_notes, opened_by_user_id, decided_by_user_id, decided_at, updated_at)
+         VALUES ($1, $2, $3, 'FAIL', 'CLOSED', 'RELEASE_UNRESTRICTED', 'Self release', $4, $4, now(), now())`,
+        [newUuidV7(), eqId, badCalId, userId],
+      ),
+    ).toBe(CHECK_VIOLATION);
   });
 });

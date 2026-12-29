@@ -65,6 +65,7 @@ export async function generateCsrfTokenAsync(secret?: string): Promise<string> {
 export interface VerifyCsrfOptions {
   readonly isProduction?: boolean;
   readonly hmacSecret?: string;
+  readonly previousHmacSecret?: string;
   readonly requireSigned?: boolean;
 }
 
@@ -97,7 +98,14 @@ export async function verifyCsrfTokenAsync(
     return false;
   }
   const expectedSig = await computeHmacHexAsync(nonce, secret);
-  return constantTimeEqual(providedSig.toLowerCase(), expectedSig);
+  if (constantTimeEqual(providedSig.toLowerCase(), expectedSig)) {
+    return true;
+  }
+  if (options.previousHmacSecret) {
+    const previousSig = await computeHmacHexAsync(nonce, options.previousHmacSecret);
+    return constantTimeEqual(providedSig.toLowerCase(), previousSig);
+  }
+  return false;
 }
 
 /** Synchronous double-submit comparator kept for lightweight unit tests and non-HMAC callers. */

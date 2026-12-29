@@ -111,8 +111,10 @@ export {
   roundUncertainty,
   studentTCoverageFactor,
   type EvaluatedUncertaintyComponent,
+  type EvaluatedUncertaintyCorrelationPair,
   type UncertaintyBudgetEvaluation,
   type UncertaintyComponentInput,
+  type UncertaintyCorrelationPairInput,
   type UnitFactor,
 } from './uncertainty';
 export {
@@ -126,3 +128,4 @@ export {
   type TraceabilityIssueCode,
   type TraceabilityLinkNodeInput,
 } from './traceability';
+export * from './decision-rule';

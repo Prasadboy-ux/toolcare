@@ -1,4 +1,5 @@
 import { isUuid } from '@toolcare/domain';
+import { scopedActor } from '@/server/authorization';
 import { attachmentContentDisposition } from '@/server/file-validation';
 import { downloadControlledRevisionStream } from '@/server/qms-governance-service';
 import { AppError, defineApiRoute } from '@/server/route-guard';
@@ -8,7 +9,7 @@ export const GET = defineApiRoute<{ revId: string }>(
   async ({ params, session, ipAddress, requestId }) => {
     if (!isUuid(params.revId)) throw new AppError('NOT_FOUND');
     const file = await downloadControlledRevisionStream(
-      { id: session.user.id, role: session.user.role, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.revId,
     );
     return new Response(file.stream, {

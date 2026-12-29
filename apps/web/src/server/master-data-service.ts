@@ -1,4 +1,4 @@
-import { newUuidV7 } from '@toolcare/domain';
+import { newUuidV7, type RoleName } from '@toolcare/domain';
 import type { PrismaClient } from '@toolcare/db';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
@@ -14,6 +14,8 @@ export interface AuditActor {
   readonly id: string;
   readonly ipAddress: string | null;
   readonly requestId: string;
+  readonly role?: RoleName;
+  readonly departmentId?: string | null;
 }
 
 export interface DepartmentDto {

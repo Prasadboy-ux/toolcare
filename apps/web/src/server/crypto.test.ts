@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
+import { resetEnvCacheForTests } from './env';
 import {
   constantTimeEqual,
   decryptSecret,
   encryptSecret,
   hashPassword,
   randomOpaqueToken,
+  rotateEncryptedSecret,
   sha256Hex,
   verifyDummyPassword,
   verifyPassword,
@@ -51,5 +53,42 @@ describe('crypto utilities', () => {
     tampered[tampered.length - 1] = tampered[tampered.length - 1]! ^ 0xff;
     expect(() => decryptSecret(tampered)).toThrow();
     expect(() => decryptSecret(new Uint8Array(10))).toThrow();
+  });
+
+  const originalKey = process.env.MFA_ENCRYPTION_KEY;
+  const originalPrevKey = process.env.MFA_ENCRYPTION_KEY_PREVIOUS;
+
+  afterEach(() => {
+    process.env.MFA_ENCRYPTION_KEY = originalKey;
+    if (originalPrevKey === undefined) {
+      delete process.env.MFA_ENCRYPTION_KEY_PREVIOUS;
+    } else {
+      process.env.MFA_ENCRYPTION_KEY_PREVIOUS = originalPrevKey;
+    }
+    resetEnvCacheForTests();
+  });
+
+  it('decrypts legacy secrets with MFA_ENCRYPTION_KEY_PREVIOUS and rotates ciphertext (F-024)', () => {
+    const oldKey = Buffer.alloc(32, 7).toString('base64');
+    const newKey = Buffer.alloc(32, 19).toString('base64');
+    process.env.MFA_ENCRYPTION_KEY = oldKey;
+    delete process.env.MFA_ENCRYPTION_KEY_PREVIOUS;
+    resetEnvCacheForTests();
+
+    const secret = 'JBSWY3DPEHPK3PXP_ROTATE';
+    const ciphertextUnderOldKey = encryptSecret(secret);
+
+    process.env.MFA_ENCRYPTION_KEY = newKey;
+    process.env.MFA_ENCRYPTION_KEY_PREVIOUS = oldKey;
+    resetEnvCacheForTests();
+
+    expect(decryptSecret(ciphertextUnderOldKey)).toBe(secret);
+    const reEncrypted = rotateEncryptedSecret(ciphertextUnderOldKey);
+
+    delete process.env.MFA_ENCRYPTION_KEY_PREVIOUS;
+    resetEnvCacheForTests();
+
+    expect(() => decryptSecret(ciphertextUnderOldKey)).toThrow();
+    expect(decryptSecret(reEncrypted)).toBe(secret);
   });
 });

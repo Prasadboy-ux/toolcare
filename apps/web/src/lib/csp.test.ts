@@ -21,9 +21,15 @@ describe('buildCsp', () => {
     expect(scriptDirective).not.toContain('unsafe-eval');
   });
 
-  it('only allows unsafe-eval in development', () => {
-    expect(development).toContain("'unsafe-eval'");
+  it('never allows unsafe-eval in any environment', () => {
     expect(production).not.toContain("'unsafe-eval'");
+    expect(development).not.toContain("'unsafe-eval'");
+  });
+
+  it('nonces inline style elements and confines unsafe-inline to style attributes', () => {
+    expect(production).toContain("style-src-elem 'self' 'nonce-abc123'");
+    expect(production).toContain("style-src-attr 'unsafe-inline'");
+    expect(production).not.toContain("style-src 'self' 'unsafe-inline'");
   });
 
   it('only upgrades insecure requests outside development', () => {

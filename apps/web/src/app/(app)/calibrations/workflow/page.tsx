@@ -6,6 +6,7 @@ import {
   listCalibrationRequests,
   listIntermediateChecks,
 } from '@/server/calibration-workflow-service';
+import { actorScopeFromSession, equipmentScopeWhere } from '@/server/authorization';
 import { getDb } from '@/server/db';
 import { requireActiveSession } from '@/server/page-auth';
 import { listReferenceStandards, listSuppliers } from '@/server/traceability-service';
@@ -14,13 +15,15 @@ export const metadata: Metadata = { title: 'Calibration management workflow' };
 
 export default async function CalibrationWorkflowPage() {
   const session = await requireActiveSession('calibration:read');
+  const scope = actorScopeFromSession(session);
+  const eqScope = equipmentScopeWhere(scope);
   const db = getDb();
 
   const [requests, checks, equipments, providers, standards] = await Promise.all([
-    listCalibrationRequests(db),
-    listIntermediateChecks({}, db),
+    listCalibrationRequests({ db, scope }),
+    listIntermediateChecks({ scope }, db),
     db.equipment.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(eqScope ? eqScope : {}) },
       select: { id: true, equipmentCode: true, name: true },
       orderBy: { equipmentCode: 'asc' },
       take: 200,

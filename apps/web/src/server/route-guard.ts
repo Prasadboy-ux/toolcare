@@ -119,6 +119,7 @@ async function verifyRequestCsrf(request: Request): Promise<boolean> {
   return verifyCsrfTokenAsync(request, {
     isProduction: env.NODE_ENV === 'production',
     hmacSecret: env.SESSION_SECRET,
+    previousHmacSecret: env.SESSION_SECRET_PREVIOUS,
     requireSigned: false,
   });
 }

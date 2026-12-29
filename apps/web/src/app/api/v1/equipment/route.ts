@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CALIBRATION_WORKFLOW_MODES, EQUIPMENT_STATUSES, isIsoDate } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { createEquipment, listEquipment } from '@/server/equipment-service';
 import { defineApiRoute, parseJsonBody, parseSearchParams } from '@/server/route-guard';
 
@@ -47,9 +48,9 @@ const createSchema = z.object({
 
 export const GET = defineApiRoute(
   { auth: 'session', permission: 'equipment:read' },
-  async ({ request, requestId }) => {
+  async ({ request, session, requestId }) => {
     const query = parseSearchParams(new URL(request.url), querySchema);
-    const result = await listEquipment(query);
+    const result = await listEquipment(query, undefined, actorScopeFromSession(session));
     return Response.json(
       {
         data: result.data,
@@ -69,7 +70,7 @@ export const POST = defineApiRoute(
   { auth: 'session', permission: 'equipment:create' },
   async ({ request, session, ipAddress, requestId }) => {
     const body = await parseJsonBody(request, createSchema);
-    const data = await createEquipment({ id: session.user.id, ipAddress, requestId }, body);
+    const data = await createEquipment(scopedActor(session, ipAddress, requestId), body);
     return Response.json(
       { data },
       { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

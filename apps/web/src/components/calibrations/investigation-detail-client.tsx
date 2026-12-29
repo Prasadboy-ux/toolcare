@@ -13,12 +13,14 @@ interface InvestigationDetailClientProps {
   initial: InvestigationDto;
   canUpdate: boolean;
   canDecide: boolean;
+  blockedByIndependence?: boolean;
 }
 
 export function InvestigationDetailClient({
   initial,
   canUpdate,
   canDecide,
+  blockedByIndependence = false,
 }: InvestigationDetailClientProps) {
   const router = useRouter();
   const [inv, setInv] = useState(initial);
@@ -96,11 +98,39 @@ export function InvestigationDetailClient({
         <p role="alert" className="text-status-overdue text-sm font-medium">
           {error}
         </p>
+      ) : inv.status === 'OPEN' && blockedByIndependence ? (
+        <div
+          role="status"
+          className="border-border shadow-card bg-bg text-navy rounded-(--radius-card) border p-6 text-sm"
+        >
+          <h2 className="text-base font-semibold">
+            Independent QA release required (ISO/IEC 17025)
+          </h2>
+          <p className="text-muted mt-1">
+            Impartiality controls prevent the calibration recorder or investigation opener from
+            recording the final release decision. Ask another authorized QA Manager to review and
+            close this investigation.
+          </p>
+        </div>
       ) : null}
       {notice ? (
         <p role="status" className="text-status-available text-sm font-medium">
           {notice}
         </p>
+      ) : inv.status === 'OPEN' && blockedByIndependence ? (
+        <div
+          role="status"
+          className="border-border shadow-card bg-bg text-navy rounded-(--radius-card) border p-6 text-sm"
+        >
+          <h2 className="text-base font-semibold">
+            Independent QA release required (ISO/IEC 17025)
+          </h2>
+          <p className="text-muted mt-1">
+            Impartiality controls prevent the calibration recorder or investigation opener from
+            recording the final release decision. Ask another authorized QA Manager to review and
+            close this investigation.
+          </p>
+        </div>
       ) : null}
 
       <div className="border-border shadow-card rounded-(--radius-card) border bg-white p-6">
@@ -226,6 +256,20 @@ export function InvestigationDetailClient({
               {deciding ? 'Submitting…' : 'Submit decision'}
             </button>
           </div>
+        </div>
+      ) : inv.status === 'OPEN' && blockedByIndependence ? (
+        <div
+          role="status"
+          className="border-border shadow-card bg-bg text-navy rounded-(--radius-card) border p-6 text-sm"
+        >
+          <h2 className="text-base font-semibold">
+            Independent QA release required (ISO/IEC 17025)
+          </h2>
+          <p className="text-muted mt-1">
+            Impartiality controls prevent the calibration recorder or investigation opener from
+            recording the final release decision. Ask another authorized QA Manager to review and
+            close this investigation.
+          </p>
         </div>
       ) : null}
 

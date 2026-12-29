@@ -10,6 +10,15 @@ import {
   type RiskStatus,
 } from '@toolcare/domain';
 import type { PrismaClient } from '@toolcare/db';
+import {
+  assertEquipmentScope,
+  assertNonconformityScope,
+  assertRequestedDepartmentAllowed,
+  equipmentScopeWhere,
+  nonconformityScopeWhere,
+  scopeFromActor,
+  type ActorAccessScope,
+} from './authorization';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
@@ -27,9 +36,19 @@ import type { RoleName } from '@toolcare/domain';
  * and Management Reviews.
  */
 
-export async function listNonconformities(db: PrismaClient = getDb()) {
+export async function listNonconformities(
+  dbOrOptions: PrismaClient | { db?: PrismaClient; scope?: ActorAccessScope } = {},
+  scopeParam?: ActorAccessScope,
+) {
+  const isPrismaClient = '$transaction' in dbOrOptions;
+  const db = isPrismaClient ? dbOrOptions : (dbOrOptions.db ?? getDb());
+  const scope = isPrismaClient ? scopeParam : dbOrOptions.scope;
+  const ncScope = nonconformityScopeWhere(scope);
+  const eqScope = equipmentScopeWhere(scope);
+
   const [ncs, complaints] = await Promise.all([
     db.nonconformity.findMany({
+      where: ncScope ?? {},
       include: {
         equipment: { select: { equipmentCode: true, name: true, currentStatus: true } },
         openedBy: { select: { fullName: true } },
@@ -46,6 +65,7 @@ export async function listNonconformities(db: PrismaClient = getDb()) {
       take: 100,
     }),
     db.complaint.findMany({
+      where: eqScope ? { OR: [{ equipmentId: null }, { equipment: eqScope }] } : {},
       include: {
         equipment: { select: { equipmentCode: true } },
         assignedUser: { select: { fullName: true } },
@@ -127,6 +147,16 @@ export async function createNonconformity(
   },
   db: PrismaClient = getDb(),
 ): Promise<{ id: string; ncNumber: string }> {
+  if (input.equipmentId) {
+    const targetEq = await db.equipment.findFirst({
+      where: { id: input.equipmentId, deletedAt: null },
+      select: { id: true, departmentId: true, ownerUserId: true, custodianUserId: true },
+    });
+    if (targetEq) {
+      assertEquipmentScope(scopeFromActor(actor), targetEq);
+    }
+  }
+
   const now = new Date();
   const id = newUuidV7(now.getTime());
   const ncNumber = `NC-${now.getUTCFullYear()}-${id.slice(-6).toUpperCase()}`;
@@ -205,8 +235,14 @@ export async function updateNonconformityWorkflow(
   },
   db: PrismaClient = getDb(),
 ): Promise<void> {
-  const existing = await db.nonconformity.findUnique({ where: { id: input.id } });
+  const existing = await db.nonconformity.findUnique({
+    where: { id: input.id },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!existing) throw new AppError('NOT_FOUND');
+  assertNonconformityScope(scopeFromActor(actor), existing);
   if (existing.status === 'CLOSED') {
     throw new AppError('CONFLICT', [{ field: 'status', issue: 'already_closed' }]);
   }
@@ -266,9 +302,13 @@ export async function releaseNonconformingEquipment(
 ): Promise<void> {
   const existing = await db.nonconformity.findUnique({
     where: { id },
-    include: { correctiveActions: { select: { id: true, status: true } } },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+      correctiveActions: { select: { id: true, status: true } },
+    },
   });
   if (!existing) throw new AppError('NOT_FOUND');
+  assertNonconformityScope(scopeFromActor(actor), existing);
   if (existing.status === 'CLOSED') {
     throw new AppError('CONFLICT', [{ field: 'status', issue: 'already_closed' }]);
   }
@@ -536,8 +576,35 @@ export async function updateComplaint(
 
 // --- Controlled Documents (ISO 8.2 / 8.3 / 8.4) ---
 
-export async function listControlledDocuments(db: PrismaClient = getDb()) {
+export async function listControlledDocuments(
+  dbOrOptions: PrismaClient | { db?: PrismaClient; scope?: ActorAccessScope } = {},
+  scopeParam?: ActorAccessScope,
+) {
+  const isPrismaClient = '$transaction' in dbOrOptions;
+  const db = isPrismaClient ? dbOrOptions : (dbOrOptions.db ?? getDb());
+  const scope = isPrismaClient ? scopeParam : dbOrOptions.scope;
   const rows = await db.controlledDocument.findMany({
+    where:
+      scope?.kind === 'DEPARTMENT'
+        ? {
+            AND: [
+              {
+                OR: [
+                  { isConfidential: false },
+                  { ownerUserId: scope.actorId },
+                  { revisions: { some: { distributedToRoles: { has: scope.role } } } },
+                ],
+              },
+              {
+                OR: [
+                  { departmentId: null },
+                  { departmentId: scope.departmentId },
+                  { ownerUserId: scope.actorId },
+                ],
+              },
+            ],
+          }
+        : {},
     include: {
       department: { select: { name: true } },
       owner: { select: { fullName: true } },
@@ -599,6 +666,7 @@ export async function createControlledDocument(
 ): Promise<{ documentId: string; revisionId: string }> {
   const db = options.db ?? getDb();
   const storage = options.storage ?? getStorageAdapter();
+  assertRequestedDepartmentAllowed(scopeFromActor(actor), input.departmentId);
   const docCode = input.docCode.trim().toUpperCase();
   const existing = await db.controlledDocument.findUnique({ where: { docCode } });
   if (existing) throw new AppError('CONFLICT', [{ field: 'docCode', issue: 'already_exists' }]);
@@ -701,6 +769,7 @@ export async function addControlledDocumentRevision(
     include: { revisions: { orderBy: { revisionNumber: 'desc' }, take: 1 } },
   });
   if (!doc) throw new AppError('NOT_FOUND');
+  assertRequestedDepartmentAllowed(scopeFromActor(actor), doc.departmentId);
   if (doc.isObsolete) {
     throw new AppError('CONFLICT', [{ field: 'document', issue: 'document_is_obsolete' }]);
   }
@@ -1150,6 +1219,13 @@ export async function downloadControlledRevisionStream(
     !rev.distributedToRoles.includes(actor.role)
   ) {
     throw new AppError('FORBIDDEN', [{ field: 'document', issue: 'confidential_access_denied' }]);
+  }
+  if (
+    rev.document.departmentId &&
+    rev.document.ownerUserId !== actor.id &&
+    !rev.distributedToRoles.includes(actor.role)
+  ) {
+    assertRequestedDepartmentAllowed(scopeFromActor(actor), rev.document.departmentId);
   }
 
   let stream: ReadableStream<Uint8Array>;

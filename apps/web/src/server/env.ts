@@ -26,6 +26,17 @@ function isBase64Of32Bytes(value: string): boolean {
   return /^[A-Za-z0-9+/]+={0,2}$/.test(value) && Buffer.from(value, 'base64').length === 32;
 }
 
+const WEAK_SECRET_SUBSTRING =
+  /(changeme|secret123|password|example|default|placeholder|test-secret|dev-secret|ci-only|unit-test)/i;
+
+function hasMinimumCharVariety(value: string, minUnique: number): boolean {
+  return new Set(value).size >= minUnique;
+}
+
+function hasMinimumByteVariety(base64Key: string, minUnique: number): boolean {
+  return new Set(Buffer.from(base64Key, 'base64')).size >= minUnique;
+}
+
 const positiveInt = (fallback: number) => z.coerce.number().int().positive().default(fallback);
 
 const envSchema = z
@@ -40,10 +51,20 @@ const envSchema = z
       .string()
       .min(32, 'must be at least 32 characters')
       .refine(notPlaceholder, 'still contains a placeholder value'),
+    SESSION_SECRET_PREVIOUS: z
+      .string()
+      .min(32, 'must be at least 32 characters')
+      .refine(notPlaceholder, 'still contains a placeholder value')
+      .optional(),
     MFA_ENCRYPTION_KEY: z
       .string()
       .refine(isBase64Of32Bytes, 'must be the base64 encoding of exactly 32 bytes')
       .refine(notPlaceholder, 'still contains a placeholder value'),
+    MFA_ENCRYPTION_KEY_PREVIOUS: z
+      .string()
+      .refine(isBase64Of32Bytes, 'must be the base64 encoding of exactly 32 bytes')
+      .refine(notPlaceholder, 'still contains a placeholder value')
+      .optional(),
     SMTP_HOST: z.string().min(1),
     SMTP_PORT: z.coerce.number().int().min(1).max(65535),
     SMTP_FROM: z.email(),
@@ -73,12 +94,76 @@ const envSchema = z
       .transform((value) => value === 'true'),
   })
   .superRefine((env, ctx) => {
-    if (env.NODE_ENV === 'production' && !env.APP_URL.startsWith('https://')) {
+    if (env.SESSION_SECRET === env.MFA_ENCRYPTION_KEY) {
       ctx.addIssue({
         code: 'custom',
-        path: ['APP_URL'],
-        message: 'must use https in production (session cookies are Secure)',
+        path: ['MFA_ENCRYPTION_KEY'],
+        message: 'must differ from SESSION_SECRET',
       });
+    }
+    if (env.SESSION_SECRET_PREVIOUS && env.SESSION_SECRET_PREVIOUS === env.SESSION_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['SESSION_SECRET_PREVIOUS'],
+        message: 'must differ from active SESSION_SECRET when set for rotation',
+      });
+    }
+    if (
+      env.MFA_ENCRYPTION_KEY_PREVIOUS &&
+      env.MFA_ENCRYPTION_KEY_PREVIOUS === env.MFA_ENCRYPTION_KEY
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MFA_ENCRYPTION_KEY_PREVIOUS'],
+        message: 'must differ from active MFA_ENCRYPTION_KEY when set for rotation',
+      });
+    }
+    if (env.NODE_ENV === 'production') {
+      if (
+        !hasMinimumCharVariety(env.SESSION_SECRET, 10) ||
+        WEAK_SECRET_SUBSTRING.test(env.SESSION_SECRET)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SESSION_SECRET'],
+          message: 'insufficient entropy or weak default pattern for production signing',
+        });
+      }
+      if (
+        env.SESSION_SECRET_PREVIOUS &&
+        (!hasMinimumCharVariety(env.SESSION_SECRET_PREVIOUS, 10) ||
+          WEAK_SECRET_SUBSTRING.test(env.SESSION_SECRET_PREVIOUS))
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['SESSION_SECRET_PREVIOUS'],
+          message: 'insufficient entropy or weak default pattern for production rotation',
+        });
+      }
+      if (!hasMinimumByteVariety(env.MFA_ENCRYPTION_KEY, 10)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MFA_ENCRYPTION_KEY'],
+          message: 'insufficient cryptographic byte diversity for production encryption',
+        });
+      }
+      if (
+        env.MFA_ENCRYPTION_KEY_PREVIOUS &&
+        !hasMinimumByteVariety(env.MFA_ENCRYPTION_KEY_PREVIOUS, 10)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['MFA_ENCRYPTION_KEY_PREVIOUS'],
+          message: 'insufficient cryptographic byte diversity for production rotation',
+        });
+      }
+      if (!env.APP_URL.startsWith('https://')) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['APP_URL'],
+          message: 'must use https in production (session cookies are Secure)',
+        });
+      }
     }
     if (env.SESSION_IDLE_MINUTES > env.SESSION_ABSOLUTE_HOURS * 60) {
       ctx.addIssue({

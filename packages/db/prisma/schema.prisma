@@ -367,6 +367,12 @@ model User {
   reviewedIntervals          IntervalReview[]           @relation("IntervalReviewer")
   approvedIntervals          IntervalReview[]           @relation("IntervalApprover")
   approvals                  ApprovalRecord[]
+  evaluatedConformities      ConformityEvaluation[]     @relation("ConformityEvaluator")
+  preparedCertificates       CalibrationCertificate[]   @relation("CertificatePreparer")
+  reviewedCertificates       CalibrationCertificate[]   @relation("CertificateReviewer")
+  approvedCertificates       CalibrationCertificate[]   @relation("CertificateApprover")
+  issuedCertificates         CalibrationCertificate[]   @relation("CertificateIssuer")
+  withdrawnCertificates      CalibrationCertificate[]   @relation("CertificateWithdrawer")
 
   @@index([status, roleId])
   @@index([departmentId])
@@ -465,6 +471,8 @@ model CompanySettings {
   calibrationDueWindowDays        Int       @default(14) @map("calibration_due_window_days")
   reminderWindowDays              Int[]     @default([30, 14, 7]) @map("reminder_window_days")
   requireCertificateOnCalibration Boolean   @default(false) @map("require_certificate_on_calibration")
+  requireCompetencyForApproval    Boolean   @default(false) @map("require_competency_for_approval")
+  requireMfaForApproval           Boolean   @default(false) @map("require_mfa_for_approval")
   retentionYears                  Int       @default(7) @map("retention_years")
   reminderSendHourLocal           Int       @default(7) @map("reminder_send_hour_local")
   maintenanceMode                 Boolean   @default(false) @map("maintenance_mode")
@@ -550,8 +558,10 @@ model Equipment {
   intermediateChecks  IntermediateCheck[]
   uncertaintyBudgets  UncertaintyBudget[]
   nonconformities     Nonconformity[]
-  complaints          Complaint[]
-  intervalReviews     IntervalReview[]
+  complaints            Complaint[]
+  intervalReviews       IntervalReview[]
+  conformityEvaluations ConformityEvaluation[]
+  generatedCertificates CalibrationCertificate[]
 
   @@index([currentStatus, departmentId])
   @@index([deletedAt])
@@ -594,6 +604,7 @@ model Certificate {
   maintenanceRecords    MaintenanceRecord[]
   isoComplianceEvidence IsoComplianceEvidence[]
   traceabilityLinks     TraceabilityLink[]
+  generatedCertificates CalibrationCertificate[] @relation("GeneratedCertificatePdf")
 
   @@index([equipmentId])
   @@index([sha256])
@@ -640,8 +651,10 @@ model CalibrationRecord {
   investigation       Investigation?
   traceabilityLinks   TraceabilityLink[]
   uncertaintyBudgets  UncertaintyBudget[]      @relation("BudgetCalibrationRecord")
-  nonconformities     Nonconformity[]
-  observations        MeasurementObservation[]
+  nonconformities       Nonconformity[]
+  observations          MeasurementObservation[]
+  conformityEvaluations ConformityEvaluation[]
+  generatedCertificates CalibrationCertificate[]
 
   @@index([equipmentId, performedOn(sort: Desc)])
   @@map("calibration_records")
@@ -1081,6 +1094,8 @@ model UncertaintyBudget {
   coverageFactorK        Decimal   @map("coverage_factor_k") @db.Decimal(8, 4)
   coverageProbabilityPct Decimal   @default(95.45) @map("coverage_probability_pct") @db.Decimal(5, 2)
   expandedUncertainty    Decimal   @map("expanded_uncertainty") @db.Decimal(20, 8)
+  correlationPairsJson   Json?     @map("correlation_pairs_json")
+  correlationAssumption  String?   @map("correlation_assumption") @db.VarChar(400)
   versionNumber          Int       @default(1) @map("version_number")
   status                 String    @default("DRAFT") @db.VarChar(20)
   preparedByUserId       String    @map("prepared_by_user_id") @db.Uuid
@@ -1353,7 +1368,8 @@ model MeasurementObservation {
   notes               String?
   createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  calibrationRecord CalibrationRecord @relation(fields: [calibrationRecordId], references: [id], onDelete: Restrict)
+  calibrationRecord     CalibrationRecord       @relation(fields: [calibrationRecordId], references: [id], onDelete: Restrict)
+  conformityEvaluations ConformityEvaluation[]
 
   @@index([calibrationRecordId])
   @@map("measurement_observations")
@@ -1394,4 +1410,94 @@ model ApprovalRecord {
 
   @@index([entityType, entityId])
   @@map("approval_records")
+}
+// F-015: append-only ILAC G8 conformity evaluations linked to approved calibration data.
+enum ConformityOutcome {
+  PASS
+  FAIL
+  INDETERMINATE
+}
+
+// F-014: controlled calibration certificate lifecycle (draft -> review -> approve -> issue -> reissue).
+enum GeneratedCertificateStatus {
+  DRAFT
+  REVIEWED
+  APPROVED
+  ISSUED
+  WITHDRAWN
+  SUPERSEDED
+}
+
+model ConformityEvaluation {
+  id                     String            @id @db.Uuid
+  calibrationRecordId    String            @map("calibration_record_id") @db.Uuid
+  equipmentId            String            @map("equipment_id") @db.Uuid
+  decisionRule           String            @map("decision_rule") @db.VarChar(60)
+  measuredValue          Float             @map("measured_value")
+  unit                   String            @db.VarChar(40)
+  lowerLimit             Float?            @map("lower_limit")
+  upperLimit             Float?            @map("upper_limit")
+  expandedUncertainty    Float             @map("expanded_uncertainty")
+  acceptanceLowerLimit   Float?            @map("acceptance_lower_limit")
+  acceptanceUpperLimit   Float?            @map("acceptance_upper_limit")
+  outcome                ConformityOutcome
+  statement              String
+  rationale              String
+  snapshot               Json
+  sourceObservationId    String?           @map("source_observation_id") @db.Uuid
+  evaluatedByUserId      String            @map("evaluated_by_user_id") @db.Uuid
+  evaluatedAt            DateTime          @default(now()) @map("evaluated_at") @db.Timestamptz(3)
+
+  calibrationRecord   CalibrationRecord     @relation(fields: [calibrationRecordId], references: [id], onDelete: Restrict)
+  equipment           Equipment             @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  sourceObservation   MeasurementObservation? @relation(fields: [sourceObservationId], references: [id], onDelete: Restrict)
+  evaluatedBy         User                  @relation("ConformityEvaluator", fields: [evaluatedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([calibrationRecordId, evaluatedAt])
+  @@map("conformity_evaluations")
+}
+
+model CalibrationCertificate {
+  id                      String                      @id @db.Uuid
+  certificateNumber       String                      @map("certificate_number") @db.VarChar(120)
+  calibrationRecordId     String                      @map("calibration_record_id") @db.Uuid
+  equipmentId             String                      @map("equipment_id") @db.Uuid
+  revision                Int
+  status                  GeneratedCertificateStatus  @default(DRAFT)
+  snapshot                Json
+  snapshotSha256          String                      @map("snapshot_sha256") @db.Char(64)
+  pdfCertificateId        String                      @map("pdf_certificate_id") @db.Uuid
+  preparedByUserId        String                      @map("prepared_by_user_id") @db.Uuid
+  reviewedByUserId        String?                     @map("reviewed_by_user_id") @db.Uuid
+  reviewNotes             String?                     @map("review_notes")
+  reviewedAt              DateTime?                   @map("reviewed_at") @db.Timestamptz(3)
+  approvedByUserId        String?                     @map("approved_by_user_id") @db.Uuid
+  approvalNotes           String?                     @map("approval_notes")
+  approvedAt              DateTime?                   @map("approved_at") @db.Timestamptz(3)
+  issuedByUserId          String?                     @map("issued_by_user_id") @db.Uuid
+  issuedAt                DateTime?                   @map("issued_at") @db.Timestamptz(3)
+  withdrawnByUserId       String?                     @map("withdrawn_by_user_id") @db.Uuid
+  withdrawnAt             DateTime?                   @map("withdrawn_at") @db.Timestamptz(3)
+  withdrawalReason        String?                     @map("withdrawal_reason")
+  supersedesCertificateId String?                     @map("supersedes_certificate_id") @db.Uuid
+  reissueReason           String?                     @map("reissue_reason")
+  createdAt               DateTime                    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime                    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  calibrationRecord   CalibrationRecord      @relation(fields: [calibrationRecordId], references: [id], onDelete: Restrict)
+  equipment           Equipment              @relation(fields: [equipmentId], references: [id], onDelete: Restrict)
+  pdfCertificate      Certificate            @relation("GeneratedCertificatePdf", fields: [pdfCertificateId], references: [id], onDelete: Restrict)
+  preparedBy          User                   @relation("CertificatePreparer", fields: [preparedByUserId], references: [id], onDelete: Restrict)
+  reviewedBy          User?                  @relation("CertificateReviewer", fields: [reviewedByUserId], references: [id], onDelete: Restrict)
+  approvedBy          User?                  @relation("CertificateApprover", fields: [approvedByUserId], references: [id], onDelete: Restrict)
+  issuedBy            User?                  @relation("CertificateIssuer", fields: [issuedByUserId], references: [id], onDelete: Restrict)
+  withdrawnBy         User?                  @relation("CertificateWithdrawer", fields: [withdrawnByUserId], references: [id], onDelete: Restrict)
+  supersedes          CalibrationCertificate? @relation("CertificateReissue", fields: [supersedesCertificateId], references: [id], onDelete: Restrict)
+  reissues            CalibrationCertificate[] @relation("CertificateReissue")
+
+  @@unique([certificateNumber, revision])
+  @@unique([calibrationRecordId, revision])
+  @@index([calibrationRecordId, status])
+  @@index([equipmentId, createdAt])
+  @@map("calibration_certificates")
 }

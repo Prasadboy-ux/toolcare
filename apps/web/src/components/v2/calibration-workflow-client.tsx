@@ -18,6 +18,7 @@ import {
   selectClasses,
   textareaClasses,
 } from '@/components/ui/form-field';
+import { ReauthDialog } from '@/components/ui/reauth-dialog';
 import { apiRequest } from '@/lib/api-client';
 
 interface EquipmentOption {
@@ -59,6 +60,10 @@ interface CalibrationRequestRow {
   technicalReviewNotes: string | null;
   approvedByName: string | null;
   releasedByName: string | null;
+  calibrationRecordId?: string | null;
+  effectiveCalibrationRecordId?: string | null;
+  effectiveCalibrationResult?: string | null;
+  isRecordSuperseded?: boolean;
 }
 
 interface IntermediateCheckRow {
@@ -118,6 +123,9 @@ export function CalibrationWorkflowClient({
   // Stage transition state
   const [advanceNotes, setAdvanceNotes] = useState('');
   const [dispatchRef, setDispatchRef] = useState('');
+  const [pendingReauthAction, setPendingReauthAction] = useState<(() => Promise<void>) | null>(
+    null,
+  );
 
   // Intermediate check form state
   const [chkEqId, setChkEqId] = useState(equipments[0]?.id ?? '');
@@ -197,9 +205,14 @@ export function CalibrationWorkflowClient({
     });
     setBusy(false);
     if (!res.ok) {
+      if (res.error.code === 'REAUTH_REQUIRED') {
+        setPendingReauthAction(() => () => handleAdvance(req, targetStage));
+        return;
+      }
       setError(res.error.message);
       return;
     }
+    setPendingReauthAction(null);
     setNotice(`Request ${req.requestCode} advanced to ${CALIBRATION_STAGE_LABELS[targetStage]}.`);
     setAdvanceNotes('');
     setDispatchRef('');
@@ -359,6 +372,23 @@ export function CalibrationWorkflowClient({
                       {activeRequest.samplingRequired
                         ? `Sampling: ${activeRequest.samplingNotes ?? 'Yes'}`
                         : 'No sampling'}
+                    </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-muted">Synchronized calibration record</dt>
+                    <dd className="text-navy mt-0.5">
+                      {activeRequest.effectiveCalibrationRecordId ? (
+                        <Link
+                          href={`/calibrations/${activeRequest.effectiveCalibrationRecordId}`}
+                          className="text-royal-strong font-medium hover:underline"
+                        >
+                          View calibration record (
+                          {activeRequest.effectiveCalibrationResult ?? 'RECORDED'}
+                          {activeRequest.isRecordSuperseded ? ' · superseded chain active' : ''})
+                        </Link>
+                      ) : (
+                        'Not yet linked to a recorded calibration execution'
+                      )}
                     </dd>
                   </div>
                 </dl>
@@ -763,6 +793,17 @@ export function CalibrationWorkflowClient({
           </aside>
         </div>
       )}
+
+      <ReauthDialog
+        open={pendingReauthAction !== null}
+        actionLabel="complete independent workflow stage review, approval, or release"
+        onVerified={async () => {
+          const action = pendingReauthAction;
+          setPendingReauthAction(null);
+          if (action) await action();
+        }}
+        onCancel={() => setPendingReauthAction(null)}
+      />
     </div>
   );
 }

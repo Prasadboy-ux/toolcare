@@ -1,16 +1,32 @@
 import { formatCalendarDate, hasPermission, isUuid, todayInTimeZone } from '@toolcare/domain';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { CalibrationFormClient } from '@/components/calibrations/calibration-form-client';
 import { CalibrationObservationsPanel } from '@/components/calibrations/calibration-observations-panel';
+import { CertificateLifecyclePanel } from '@/components/calibrations/certificate-lifecycle-panel';
+import {
+  ConformityPanelClient,
+  type ConformityRow,
+} from '@/components/calibrations/conformity-panel-client';
 import { buttonClasses } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getCalibrationById } from '@/server/calibration-service';
 import { listMeasurementObservations } from '@/server/calibration-workflow-service';
+import { listGeneratedCertificates } from '@/server/certificate-generation-service';
+import { listConformityEvaluations } from '@/server/conformity-service';
 import { getDb } from '@/server/db';
 import { getEnv } from '@/server/env';
 import { requireActiveSession } from '@/server/page-auth';
 import { AppError } from '@/server/route-guard';
+
+const TRACEABILITY_BADGE: Record<string, string> = {
+  VERIFIED: 'bg-status-available-bg text-status-available',
+  WARNING: 'bg-status-due-bg text-status-due',
+  PENDING: 'bg-status-due-bg text-status-due',
+  MISSING: 'bg-status-overdue-bg text-status-overdue',
+  INVALID: 'bg-status-overdue-bg text-status-overdue',
+};
 
 export default async function CalibrationDetailPage({
   params,
@@ -23,29 +39,110 @@ export default async function CalibrationDetailPage({
 
   let record;
   try {
-    record = await getCalibrationById(id);
+    record = await getCalibrationById(id, undefined, actorScopeFromSession(session));
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
+    if (error instanceof AppError && error.code === 'FORBIDDEN') redirect('/403');
     throw error;
   }
 
   const canCorrect =
     hasPermission(session.user.role, 'calibration:correct') && !record.supersededByRecordId;
   const canRecordObs = hasPermission(session.user.role, 'calibration:record');
-  const [certs, observations] = await Promise.all([
-    canCorrect
-      ? getDb().certificate.findMany({
-          where: {
-            deletedAt: null,
-            OR: [{ equipmentId: record.equipmentId }, { equipmentId: null }],
-          },
-          select: { id: true, originalFilename: true },
-          orderBy: { uploadedAt: 'desc' },
-          take: 50,
-        })
-      : Promise.resolve([]),
-    listMeasurementObservations(id),
-  ]);
+  const canEvaluateConformity =
+    hasPermission(session.user.role, 'calibration:record') &&
+    hasPermission(session.user.role, 'calibration:correct') &&
+    !record.supersededByRecordId;
+  const canDraftCertificate =
+    hasPermission(session.user.role, 'certificate:upload') && !record.supersededByRecordId;
+
+  const [certs, observations, conformity, generatedCertificates, traceabilityLinks, requestRow] =
+    await Promise.all([
+      canCorrect
+        ? getDb().certificate.findMany({
+            where: {
+              deletedAt: null,
+              OR: [{ equipmentId: record.equipmentId }, { equipmentId: null }],
+            },
+            select: { id: true, originalFilename: true },
+            orderBy: { uploadedAt: 'desc' },
+            take: 50,
+          })
+        : Promise.resolve([]),
+      listMeasurementObservations(id),
+      listConformityEvaluations(id),
+      listGeneratedCertificates({ calibrationRecordId: id }),
+      getDb().traceabilityLink.findMany({
+        where: { calibrationRecordId: id },
+        select: {
+          id: true,
+          verificationStatus: true,
+          verificationWarnings: true,
+          verifiedAt: true,
+          provider: { select: { name: true, accreditationNumber: true } },
+          referenceStandard: { select: { standardCode: true, nmiTraceabilityRef: true } },
+        },
+      }),
+      record.calibrationRequestId
+        ? getDb().calibrationRequest.findUnique({
+            where: { id: record.calibrationRequestId },
+            select: { currentStage: true, stageHistory: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+  const traceabilityStatus =
+    traceabilityLinks.length === 0
+      ? 'MISSING'
+      : traceabilityLinks.reduce((worst, link) => {
+          const severity: Record<string, number> = {
+            INVALID: 5,
+            MISSING: 4,
+            WARNING: 3,
+            PENDING: 2,
+            VERIFIED: 1,
+          };
+          return (severity[link.verificationStatus] ?? 2) > (severity[worst] ?? 2)
+            ? link.verificationStatus
+            : worst;
+        }, 'VERIFIED');
+  const gateSnapshots = Array.isArray(requestRow?.stageHistory)
+    ? (
+        requestRow.stageHistory as {
+          stage?: string;
+          traceabilitySnapshot?: {
+            status?: string;
+            issues?: readonly { code?: string; message?: string }[];
+          };
+        }[]
+      )
+        .filter((h) => h.traceabilitySnapshot)
+        .slice(-3)
+    : [];
+  const traceabilityIssues = traceabilityLinks.flatMap((l) =>
+    Array.isArray(l.verificationWarnings)
+      ? (l.verificationWarnings as { code?: string; message?: string }[]).map((w) => ({
+          code: w.code ?? 'UNKNOWN',
+          message: w.message ?? '',
+        }))
+      : [],
+  );
+  const conformityRows: ConformityRow[] = conformity.map((c) => ({
+    id: c.id,
+    decisionRule: c.decisionRule,
+    measuredValue: c.measuredValue,
+    unit: c.unit,
+    lowerLimit: c.lowerLimit,
+    upperLimit: c.upperLimit,
+    expandedUncertainty: c.expandedUncertainty,
+    acceptanceLowerLimit: c.acceptanceLowerLimit,
+    acceptanceUpperLimit: c.acceptanceUpperLimit,
+    outcome: c.outcome,
+    statement: c.statement,
+    rationale: c.rationale,
+    evaluatedByName: c.evaluatedByName,
+    evaluatedAt: c.evaluatedAt,
+  }));
 
   return (
     <div className="flex flex-col gap-6">
@@ -57,6 +154,14 @@ export default async function CalibrationDetailPage({
           </Link>
         }
       />
+
+      {record.result === 'CONDITIONAL_RESTRICTED_USE' || record.result === 'FAIL' ? (
+        <div className="bg-status-overdue-bg text-status-overdue rounded-lg p-3 text-sm font-medium">
+          {record.result === 'FAIL'
+            ? 'FAIL — instrument is Out of Service pending investigation and QA release.'
+            : 'CONDITIONAL (RESTRICTED USE) — restriction applies wherever this instrument appears.'}
+        </div>
+      ) : null}
 
       {record.supersededByRecordId ? (
         <div className="bg-status-due-bg text-status-due rounded-lg p-3 text-sm font-medium">
@@ -109,6 +214,25 @@ export default async function CalibrationDetailPage({
             <span className="text-muted">None</span>
           )}
         </div>
+        <div>
+          <span className="text-muted block">Certificate number</span>
+          <span className="text-navy font-mono font-medium">{record.certificateNumber ?? '—'}</span>
+        </div>
+        <div>
+          <span className="text-muted block">Environmental conditions</span>
+          <span className="text-navy font-medium">
+            {record.temperatureC !== null ? `${record.temperatureC} °C` : '—'} /{' '}
+            {record.humidityPct !== null ? `${record.humidityPct}% RH` : '—'}
+          </span>
+        </div>
+        <div className="sm:col-span-2">
+          <span className="text-muted block">Expanded measurement uncertainty</span>
+          <span className="text-navy font-medium">{record.uncertaintySummary ?? '—'}</span>
+        </div>
+        <div className="sm:col-span-2">
+          <span className="text-muted block">Documented decision rule</span>
+          <span className="text-navy font-medium">{record.decisionRule ?? '—'}</span>
+        </div>
         {record.restrictionDescription ? (
           <div className="sm:col-span-2">
             <span className="text-muted block">Restriction description</span>
@@ -127,10 +251,91 @@ export default async function CalibrationDetailPage({
         ) : null}
       </div>
 
+      <section
+        aria-label="Metrological traceability"
+        className="border-border shadow-card flex max-w-4xl flex-col gap-3 rounded-(--radius-card) border bg-white p-6 text-xs"
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="text-navy text-base font-semibold">Metrological traceability (ISO 6.5)</h2>
+          <span
+            className={`${TRACEABILITY_BADGE[traceabilityStatus] ?? TRACEABILITY_BADGE.PENDING} rounded px-2 py-0.5 font-semibold`}
+          >
+            {traceabilityStatus}
+          </span>
+          <span className="text-muted">
+            Approval gate: {requestRow?.currentStage ?? 'unlinked'}
+          </span>
+        </div>
+        {traceabilityLinks.length === 0 ? (
+          <p className="text-muted">
+            No verified traceability chain is linked to this calibration record. Approval and
+            certificate issue are blocked until the chain is established.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {traceabilityLinks.map((l) => (
+              <li key={l.id} className="border-border rounded-lg border p-2">
+                <span className="text-navy font-medium">
+                  {l.provider?.name ?? 'Provider not linked'}
+                </span>
+                {l.provider?.accreditationNumber ? ` · ${l.provider.accreditationNumber}` : ''}
+                {l.referenceStandard
+                  ? ` · standard ${l.referenceStandard.standardCode} (${l.referenceStandard.nmiTraceabilityRef ?? 'no SI reference'})`
+                  : ''}
+                {` · status ${l.verificationStatus}`}
+              </li>
+            ))}
+          </ul>
+        )}
+        {traceabilityIssues.length > 0 ? (
+          <ul className="text-status-overdue flex flex-col gap-1">
+            {traceabilityIssues.map((issue, i) => (
+              <li key={`${issue.code}-${i}`}>
+                [{issue.code}] {issue.message}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {gateSnapshots.length > 0 ? (
+          <details className="text-muted">
+            <summary className="cursor-pointer font-medium">
+              Approval gate evidence snapshots
+            </summary>
+            <ul className="mt-2 flex flex-col gap-1">
+              {gateSnapshots.map((h, i) => (
+                <li key={i}>
+                  {h.stage ?? 'stage'}: {h.traceabilitySnapshot?.status}
+                  {(h.traceabilitySnapshot?.issues ?? []).map((issue) =>
+                    issue.code ? ` [${issue.code}]` : '',
+                  )}
+                </li>
+              ))}
+            </ul>
+          </details>
+        ) : null}
+      </section>
+
       <CalibrationObservationsPanel
         calibrationRecordId={record.id}
         initialRows={observations}
         canRecord={canRecordObs}
+      />
+
+      <ConformityPanelClient
+        calibrationRecordId={record.id}
+        initialRows={conformityRows}
+        canEvaluate={canEvaluateConformity}
+      />
+
+      <CertificateLifecyclePanel
+        calibrationRecordId={record.id}
+        initialCertificates={generatedCertificates}
+        canDraft={canDraftCertificate}
+        canReview={hasPermission(session.user.role, 'certificate:upload')}
+        canApprove={hasPermission(session.user.role, 'calibration:correct')}
+        canIssue={hasPermission(session.user.role, 'certificate:delete')}
+        canWithdraw={hasPermission(session.user.role, 'certificate:delete')}
+        hasConformityEvaluation={conformityRows.length > 0}
       />
 
       {canCorrect ? (

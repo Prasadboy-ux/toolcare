@@ -100,11 +100,82 @@ describe('parseEnv', () => {
     expect(issuesFor(validEnv({ APP_TIME_ZONE: 'Mars/Olympus' }))).toContain('APP_TIME_ZONE');
   });
 
-  it('requires https in production', () => {
-    expect(issuesFor(validEnv({ NODE_ENV: 'production' }))).toContain('APP_URL');
+  it('requires https and high-entropy distinct secrets in production', () => {
+    const strongSession = '9fK2mP7qR4sT8vW1xY3zB6cD0eF5gH2jK4L';
+    const strongMfaKey = Buffer.from(
+      Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256),
+    ).toString('base64');
+
+    const issues = issuesFor(validEnv({ NODE_ENV: 'production' }));
+    expect(issues).toContain('APP_URL');
+    expect(issues).toContain('SESSION_SECRET');
+    expect(issues).toContain('MFA_ENCRYPTION_KEY');
+
     expect(
-      issuesFor(validEnv({ NODE_ENV: 'production', APP_URL: 'https://toolcare.example.com' })),
+      issuesFor(
+        validEnv({
+          NODE_ENV: 'production',
+          APP_URL: 'https://toolcare.example.com',
+          SESSION_SECRET: strongSession,
+          MFA_ENCRYPTION_KEY: strongMfaKey,
+        }),
+      ),
     ).toEqual([]);
+  });
+
+  it('rejects weak patterns, duplicate keys, and accepts valid rotation secrets (F-024)', () => {
+    const strongSession = '9fK2mP7qR4sT8vW1xY3zB6cD0eF5gH2jK4L';
+    const prevSession = '3mN8pQ2rS5tV9wX1yZ4aB7cE0fG6hJ2kL8P';
+    const strongMfaKey = Buffer.from(
+      Array.from({ length: 32 }, (_, i) => (i * 7 + 3) % 256),
+    ).toString('base64');
+    const prevMfaKey = Buffer.from(
+      Array.from({ length: 32 }, (_, i) => (i * 11 + 17) % 256),
+    ).toString('base64');
+
+    expect(
+      issuesFor(
+        validEnv({
+          SESSION_SECRET: MFA_KEY,
+          MFA_ENCRYPTION_KEY: MFA_KEY,
+        }),
+      ),
+    ).toContain('MFA_ENCRYPTION_KEY');
+
+    expect(
+      issuesFor(
+        validEnv({
+          NODE_ENV: 'production',
+          APP_URL: 'https://toolcare.example.com',
+          SESSION_SECRET: 'changeme-production-session-secret-0123456789',
+          MFA_ENCRYPTION_KEY: strongMfaKey,
+        }),
+      ),
+    ).toContain('SESSION_SECRET');
+
+    expect(
+      issuesFor(
+        validEnv({
+          SESSION_SECRET: strongSession,
+          SESSION_SECRET_PREVIOUS: strongSession,
+          MFA_ENCRYPTION_KEY: strongMfaKey,
+          MFA_ENCRYPTION_KEY_PREVIOUS: strongMfaKey,
+        }),
+      ),
+    ).toEqual(expect.arrayContaining(['SESSION_SECRET_PREVIOUS', 'MFA_ENCRYPTION_KEY_PREVIOUS']));
+
+    const rotated = parseEnv(
+      validEnv({
+        NODE_ENV: 'production',
+        APP_URL: 'https://toolcare.example.com',
+        SESSION_SECRET: strongSession,
+        SESSION_SECRET_PREVIOUS: prevSession,
+        MFA_ENCRYPTION_KEY: strongMfaKey,
+        MFA_ENCRYPTION_KEY_PREVIOUS: prevMfaKey,
+      }),
+    );
+    expect(rotated.SESSION_SECRET_PREVIOUS).toBe(prevSession);
+    expect(rotated.MFA_ENCRYPTION_KEY_PREVIOUS).toBe(prevMfaKey);
   });
 
   it('rejects an idle timeout longer than the absolute timeout', () => {

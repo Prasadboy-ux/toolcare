@@ -1,6 +1,7 @@
 import { hasPermission, isUuid } from '@toolcare/domain';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { EquipmentDetailClient } from '@/components/equipment/equipment-detail-client';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getEnv } from '@/server/env';
 import { getEquipmentById } from '@/server/equipment-service';
 import { requireActiveSession } from '@/server/page-auth';
@@ -13,9 +14,10 @@ export default async function EquipmentDetailPage({ params }: { params: Promise<
 
   let equipment;
   try {
-    equipment = await getEquipmentById(id);
+    equipment = await getEquipmentById(id, undefined, actorScopeFromSession(session));
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
+    if (error instanceof AppError && error.code === 'FORBIDDEN') redirect('/403');
     throw error;
   }
 

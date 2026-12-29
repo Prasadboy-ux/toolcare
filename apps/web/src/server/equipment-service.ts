@@ -8,6 +8,13 @@ import {
   type EquipmentStatus,
 } from '@toolcare/domain';
 import { Prisma, type PrismaClient } from '@toolcare/db';
+import {
+  assertEquipmentScope,
+  assertRequestedDepartmentAllowed,
+  equipmentScopeWhere,
+  scopeFromActor,
+  type ActorAccessScope,
+} from './authorization';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
@@ -203,7 +210,9 @@ export async function listEquipment(
     sortDir?: 'asc' | 'desc';
   },
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ): Promise<{ data: EquipmentDto[]; total: number; calibrationDueWindowDays: number }> {
+  assertRequestedDepartmentAllowed(scope, params.departmentId);
   const dueWindowDays = await getDueWindowDays(db);
   const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
   const todayDate = isoToDateOnly(todayLocal);
@@ -253,6 +262,11 @@ export async function listEquipment(
     });
   }
 
+  const eqScope = equipmentScopeWhere(scope);
+  if (eqScope) {
+    andClauses.push(eqScope);
+  }
+
   const where: Prisma.EquipmentWhereInput = {
     deletedAt: null,
     ...(params.departmentId ? { departmentId: params.departmentId } : {}),
@@ -282,6 +296,11 @@ export async function listEquipment(
 
   if (params.sortBy === 'currentStatus') {
     const conds: Prisma.Sql[] = [Prisma.sql`deleted_at IS NULL`];
+    if (scope?.kind === 'DEPARTMENT') {
+      conds.push(
+        Prisma.sql`(department_id = ${scope.departmentId}::uuid OR owner_user_id = ${scope.actorId}::uuid OR custodian_user_id = ${scope.actorId}::uuid)`,
+      );
+    }
     if (params.departmentId) conds.push(Prisma.sql`department_id = ${params.departmentId}::uuid`);
     if (params.locationId) conds.push(Prisma.sql`location_id = ${params.locationId}::uuid`);
     if (params.categoryId) conds.push(Prisma.sql`category_id = ${params.categoryId}::uuid`);
@@ -380,20 +399,23 @@ export async function listAllEquipmentForExport(
     restrictedOnly?: boolean;
   },
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ): Promise<EquipmentDto[]> {
-  const { data } = await listEquipment({ ...params, page: 1, pageSize: 10_000 }, db);
+  const { data } = await listEquipment({ ...params, page: 1, pageSize: 10_000 }, db, scope);
   return data;
 }
 
 export async function getEquipmentById(
   id: string,
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ): Promise<EquipmentDto> {
   const [row, dueWindowDays] = await Promise.all([
     db.equipment.findFirst({ where: { id, deletedAt: null }, include: EQUIPMENT_INCLUDE }),
     getDueWindowDays(db),
   ]);
   if (!row) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scope, row);
   return toEquipmentDto(row, dueWindowDays, todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE));
 }
 
@@ -508,6 +530,7 @@ export async function createEquipment(
   }
 
   await assertReferencesExist(db, input);
+  assertRequestedDepartmentAllowed(scopeFromActor(actor), input.departmentId);
   const dueWindowDays = await getDueWindowDays(db);
   const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
 
@@ -602,6 +625,11 @@ export async function updateEquipment(
 ): Promise<EquipmentDto> {
   const current = await db.equipment.findFirst({ where: { id, deletedAt: null } });
   if (!current) throw new AppError('NOT_FOUND');
+  const actorScope = scopeFromActor(actor);
+  assertEquipmentScope(actorScope, current);
+  if (input.departmentId !== undefined) {
+    assertRequestedDepartmentAllowed(actorScope, input.departmentId);
+  }
 
   const nextCalReq = input.calibrationRequired ?? current.calibrationRequired;
   const nextInterval =
@@ -632,6 +660,7 @@ export async function updateEquipment(
   }
 
   await assertReferencesExist(db, input);
+  assertRequestedDepartmentAllowed(scopeFromActor(actor), input.departmentId);
   const dueWindowDays = await getDueWindowDays(db);
   const todayLocal = todayInTimeZone(new Date(), getEnv().APP_TIME_ZONE);
 
@@ -800,6 +829,7 @@ export async function retireEquipment(
 ): Promise<EquipmentDto> {
   const current = await db.equipment.findFirst({ where: { id, deletedAt: null } });
   if (!current) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), current);
   if (current.retiredAt !== null) {
     throw new AppError('CONFLICT', [{ field: 'equipment', issue: 'already_retired' }]);
   }
@@ -855,6 +885,7 @@ export async function softDeleteEquipment(
 ): Promise<void> {
   const current = await db.equipment.findFirst({ where: { id, deletedAt: null } });
   if (!current) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), current);
 
   // Guard: equipment with open investigations or open maintenance cannot be deleted.
   const [openInvestigations, openMaintenance] = await Promise.all([
@@ -889,6 +920,7 @@ export async function softDeleteEquipment(
 export async function listEquipmentStatusHistory(
   equipmentId: string,
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ): Promise<
   {
     id: string;
@@ -903,9 +935,10 @@ export async function listEquipmentStatusHistory(
 > {
   const exists = await db.equipment.findFirst({
     where: { id: equipmentId, deletedAt: null },
-    select: { id: true },
+    select: { id: true, departmentId: true, ownerUserId: true, custodianUserId: true },
   });
   if (!exists) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scope, exists);
 
   const rows = await db.equipmentStatusHistory.findMany({
     where: { equipmentId },

@@ -6,6 +6,12 @@ import {
   type TraceabilityVerificationStatus,
 } from '@toolcare/domain';
 import type { PrismaClient } from '@toolcare/db';
+import {
+  assertEquipmentScope,
+  equipmentScopeWhere,
+  scopeFromActor,
+  type ActorAccessScope,
+} from './authorization';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { dateOnlyToIso, isoToDateOnly } from './equipment-service';
@@ -284,9 +290,22 @@ export async function createReferenceStandard(
   return { id };
 }
 
+function parseMeasurementRange(
+  raw: string | null | undefined,
+): { min: number; max: number } | null {
+  if (!raw) return null;
+  const match = raw.match(/(-?\d+(?:\.\d+)?)\s*(?:to|-|–|—|\.\.)\s*(-?\d+(?:\.\d+)?)/i);
+  if (!match) return null;
+  const min = Number(match[1]);
+  const max = Number(match[2]);
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min > max) return null;
+  return { min, max };
+}
+
 async function computeChainEvaluation(linkId: string, db: PrismaClient) {
   const allLinks = await db.traceabilityLink.findMany({
     include: {
+      equipment: { select: { measurementRange: true, category: { select: { name: true } } } },
       calibrationRecord: { select: { performedOn: true } },
       certificate: { select: { id: true, deletedAt: true } },
       provider: {
@@ -298,6 +317,8 @@ async function computeChainEvaluation(linkId: string, db: PrismaClient) {
 
   const nodesById = new Map<string, TraceabilityLinkNodeInput>();
   for (const l of allLinks) {
+    const equipmentRange = parseMeasurementRange(l.equipment.measurementRange);
+    const standardRange = parseMeasurementRange(l.referenceStandard?.measurementRange);
     nodesById.set(l.id, {
       linkId: l.id,
       calibrationDateIso:
@@ -319,7 +340,10 @@ async function computeChainEvaluation(linkId: string, db: PrismaClient) {
             })),
           }
         : null,
-      requiredQuantity: l.referenceStandard?.parameter ?? null,
+      requiredQuantity: l.referenceStandard?.parameter ?? l.equipment.category.name ?? null,
+      requiredInstrumentCategory: l.equipment.category.name,
+      requiredRangeMin: equipmentRange?.min ?? standardRange?.min ?? null,
+      requiredRangeMax: equipmentRange?.max ?? standardRange?.max ?? null,
       referenceStandard: l.referenceStandard
         ? {
             id: l.referenceStandard.id,
@@ -338,11 +362,15 @@ async function computeChainEvaluation(linkId: string, db: PrismaClient) {
 }
 
 export async function listTraceabilityLinks(
-  params: { equipmentId?: string } = {},
+  params: { equipmentId?: string; scope?: ActorAccessScope } = {},
   db: PrismaClient = getDb(),
 ) {
+  const eqScope = equipmentScopeWhere(params.scope);
   const rows = await db.traceabilityLink.findMany({
-    where: params.equipmentId ? { equipmentId: params.equipmentId } : {},
+    where: {
+      ...(params.equipmentId ? { equipmentId: params.equipmentId } : {}),
+      ...(eqScope ? { equipment: eqScope } : {}),
+    },
     include: {
       equipment: { select: { equipmentCode: true, name: true, measurementRange: true } },
       calibrationRecord: {
@@ -419,13 +447,19 @@ export async function createTraceabilityLink(
 }> {
   const cal = await db.calibrationRecord.findFirst({
     where: { id: input.calibrationRecordId, equipmentId: input.equipmentId },
-    select: { id: true, certificateId: true, calibrationProviderId: true },
+    select: {
+      id: true,
+      certificateId: true,
+      calibrationProviderId: true,
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
   });
   if (!cal) {
     throw new AppError('VALIDATION_FAILED', [
       { field: 'calibrationRecordId', issue: 'must_belong_to_equipment' },
     ]);
   }
+  assertEquipmentScope(scopeFromActor(actor), cal.equipment);
 
   const id = newUuidV7();
   await db.$transaction(async (tx) => {
@@ -471,13 +505,170 @@ export async function createTraceabilityLink(
   };
 }
 
+export interface CalibrationTraceabilityGateResult {
+  readonly status: TraceabilityVerificationStatus;
+  readonly issues: readonly unknown[];
+  readonly linkIds: readonly string[];
+  readonly snapshot: {
+    readonly calibrationRecordId: string;
+    readonly evaluatedAt: string;
+    readonly status: TraceabilityVerificationStatus;
+    readonly issues: readonly unknown[];
+    readonly linkIds: readonly string[];
+  };
+}
+
+const STATUS_SEVERITY: Record<TraceabilityVerificationStatus, number> = {
+  INVALID: 5,
+  MISSING: 4,
+  WARNING: 3,
+  PENDING: 2,
+  VERIFIED: 1,
+};
+
+/**
+ * F-009: re-evaluates the full traceability chain for a calibration record at approval/issuance
+ * time (never trusting a stale stored status), persists current results to traceability links,
+ * and returns a historical snapshot for the approval audit trail.
+ */
+export async function evaluateCalibrationTraceability(
+  actor: AuditActor,
+  calibrationRecordId: string,
+  db: PrismaClient = getDb(),
+): Promise<CalibrationTraceabilityGateResult> {
+  const links = await db.traceabilityLink.findMany({
+    where: { calibrationRecordId },
+    select: { id: true },
+  });
+  if (links.length === 0) {
+    return {
+      status: 'MISSING',
+      issues: [
+        {
+          code: 'MISSING_REFERENCE_STANDARD',
+          severity: 'ERROR',
+          message:
+            'No traceability link or reference standard evidence is recorded for this calibration record.',
+        },
+      ],
+      linkIds: [],
+      snapshot: {
+        calibrationRecordId,
+        evaluatedAt: new Date().toISOString(),
+        status: 'MISSING',
+        issues: [
+          {
+            code: 'MISSING_REFERENCE_STANDARD',
+            severity: 'ERROR',
+            message:
+              'No traceability link or reference standard evidence is recorded for this calibration record.',
+          },
+        ],
+        linkIds: [],
+      },
+    };
+  }
+
+  const evaluations: {
+    linkId: string;
+    status: TraceabilityVerificationStatus;
+    issues: readonly unknown[];
+  }[] = [];
+  for (const link of links) {
+    evaluations.push({ linkId: link.id, ...(await computeChainEvaluation(link.id, db)) });
+  }
+  const issues = evaluations.flatMap((e) => e.issues);
+  const worstStatus = evaluations.reduce<TraceabilityVerificationStatus>(
+    (worst, e) => (STATUS_SEVERITY[e.status] > STATUS_SEVERITY[worst] ? e.status : worst),
+    'VERIFIED',
+  );
+  const now = new Date();
+  await db.$transaction(async (tx) => {
+    for (const e of evaluations) {
+      await tx.traceabilityLink.update({
+        where: { id: e.linkId },
+        data: {
+          verificationStatus: e.status,
+          verificationWarnings: e.issues as unknown as object[],
+          verifiedByUserId: actor.id,
+          verifiedAt: now,
+        },
+      });
+    }
+    await writeAuditLog(tx, {
+      actorUserId: actor.id,
+      action: 'TRACEABILITY_CHAIN_EVALUATED',
+      entityType: 'calibration_record',
+      entityId: calibrationRecordId,
+      ipAddress: actor.ipAddress,
+      requestId: actor.requestId,
+      summary: { status: worstStatus, issueCount: issues.length, linkIds: links.map((l) => l.id) },
+    });
+  });
+
+  return {
+    status: worstStatus,
+    issues,
+    linkIds: links.map((l) => l.id),
+    snapshot: {
+      calibrationRecordId,
+      evaluatedAt: now.toISOString(),
+      status: worstStatus,
+      issues,
+      linkIds: links.map((l) => l.id),
+    },
+  };
+}
+
+export async function assertTraceabilityForApproval(
+  actor: AuditActor,
+  calibrationRecordId: string,
+  justificationNotes: string | null | undefined,
+  db: PrismaClient = getDb(),
+): Promise<CalibrationTraceabilityGateResult> {
+  const evaluation = await evaluateCalibrationTraceability(actor, calibrationRecordId, db);
+  if (
+    evaluation.status === 'INVALID' ||
+    evaluation.status === 'MISSING' ||
+    evaluation.status === 'PENDING'
+  ) {
+    const reasons = evaluation.issues
+      .map((issue) => {
+        const typed = issue as { code?: string; message?: string };
+        return `[${typed.code ?? 'UNKNOWN'}] ${typed.message ?? String(issue)}`;
+      })
+      .join('; ');
+    throw new AppError('CONFLICT', [
+      {
+        field: 'traceability',
+        issue: `verification_${evaluation.status.toLowerCase()}: ${reasons || 'traceability evidence not verified'}`,
+      },
+    ]);
+  }
+  if (evaluation.status === 'WARNING' && !justificationNotes?.trim()) {
+    throw new AppError('VALIDATION_FAILED', [
+      {
+        field: 'notes',
+        issue: 'documented_justification_required_for_traceability_warnings',
+      },
+    ]);
+  }
+  return evaluation;
+}
+
 export async function verifyTraceabilityLink(
   actor: AuditActor,
   id: string,
   db: PrismaClient = getDb(),
 ) {
-  const existing = await db.traceabilityLink.findUnique({ where: { id } });
+  const existing = await db.traceabilityLink.findUnique({
+    where: { id },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!existing) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), existing.equipment);
 
   const evaluated = await computeChainEvaluation(id, db);
   const now = new Date();

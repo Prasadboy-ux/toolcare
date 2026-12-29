@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import {
   addMeasurementObservation,
   listMeasurementObservations,
@@ -20,9 +21,13 @@ const createSchema = z.object({
 
 export const GET = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'calibration:read' },
-  async ({ params, requestId }) => {
+  async ({ params, session, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    const data = await listMeasurementObservations(params.id);
+    const data = await listMeasurementObservations(
+      params.id,
+      undefined,
+      actorScopeFromSession(session),
+    );
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -36,7 +41,7 @@ export const POST = defineApiRoute<{ id: string }>(
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const body = await parseJsonBody(request, createSchema);
     const data = await addMeasurementObservation(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
       body,
     );

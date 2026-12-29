@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CALIBRATION_WORKFLOW_MODES, isIsoDate, isUuid } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { getEquipmentById, softDeleteEquipment, updateEquipment } from '@/server/equipment-service';
 import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
 
@@ -28,9 +29,9 @@ const updateSchema = z.object({
 
 export const GET = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'equipment:read' },
-  async ({ params, requestId }) => {
+  async ({ params, session, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    const data = await getEquipmentById(params.id);
+    const data = await getEquipmentById(params.id, undefined, actorScopeFromSession(session));
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -43,11 +44,7 @@ export const PATCH = defineApiRoute<{ id: string }>(
   async ({ request, params, session, ipAddress, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const body = await parseJsonBody(request, updateSchema);
-    const data = await updateEquipment(
-      { id: session.user.id, ipAddress, requestId },
-      params.id,
-      body,
-    );
+    const data = await updateEquipment(scopedActor(session, ipAddress, requestId), params.id, body);
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -59,7 +56,7 @@ export const DELETE = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'equipment:delete' },
   async ({ params, session, ipAddress, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    await softDeleteEquipment({ id: session.user.id, ipAddress, requestId }, params.id);
+    await softDeleteEquipment(scopedActor(session, ipAddress, requestId), params.id);
     return Response.json(
       { ok: true },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

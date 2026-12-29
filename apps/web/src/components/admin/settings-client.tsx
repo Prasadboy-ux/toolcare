@@ -31,6 +31,8 @@ interface SystemStatusPayload {
     schedulerEnabled: boolean;
     passwordHashing: string;
     mfaCipher: string;
+    sessionRotationActive?: boolean;
+    mfaKeyRotationActive?: boolean;
   };
   backupAndMaintenance: {
     retentionYears: number;
@@ -66,6 +68,10 @@ export function SettingsClient({
   const [dueWindow, setDueWindow] = useState(String(initial.calibrationDueWindowDays));
   const [reminderWindows, setReminderWindows] = useState(initial.reminderWindowDays.join(', '));
   const [requireCert, setRequireCert] = useState(initial.requireCertificateOnCalibration);
+  const [requireCompetencyForApproval, setRequireCompetencyForApproval] = useState(
+    initial.requireCompetencyForApproval,
+  );
+  const [requireMfaForApproval, setRequireMfaForApproval] = useState(initial.requireMfaForApproval);
   const [retentionYears, setRetentionYears] = useState(String(initial.retentionYears));
   const [sendHour, setSendHour] = useState(String(initial.reminderSendHourLocal));
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -96,6 +102,8 @@ export function SettingsClient({
         calibrationDueWindowDays: Number(dueWindow),
         reminderWindowDays: parsedWindows,
         requireCertificateOnCalibration: requireCert,
+        requireCompetencyForApproval,
+        requireMfaForApproval,
         retentionYears: Number(retentionYears),
         reminderSendHourLocal: Number(sendHour),
       },
@@ -248,6 +256,29 @@ export function SettingsClient({
           <span>Require certificate attachment before recording a calibration (D-12)</span>
         </label>
 
+        <label className="text-navy flex min-h-11 items-center gap-3 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={requireCompetencyForApproval}
+            onChange={(e) => setRequireCompetencyForApproval(e.target.checked)}
+            className="size-4 accent-royal"
+          />
+          <span>
+            Require active personnel competency authorization for independent review/approval
+            (F-025)
+          </span>
+        </label>
+
+        <label className="text-navy flex min-h-11 items-center gap-3 text-sm font-medium">
+          <input
+            type="checkbox"
+            checked={requireMfaForApproval}
+            onChange={(e) => setRequireMfaForApproval(e.target.checked)}
+            className="size-4 accent-royal"
+          />
+          <span>Require enrolled TOTP MFA for calibration &amp; certificate approvals (F-025)</span>
+        </label>
+
         <div className="mt-2">
           <button type="submit" className={buttonClasses('primary')}>
             Save settings
@@ -296,6 +327,17 @@ export function SettingsClient({
               </dd>
               <dt className="text-muted">MFA cipher</dt>
               <dd className="text-navy font-medium">{systemStatus.securityConfig.mfaCipher}</dd>
+              <dt className="text-muted">Secret rotation window</dt>
+              <dd className="text-navy font-medium">
+                Session:{' '}
+                {systemStatus.securityConfig.sessionRotationActive
+                  ? 'Dual-key active'
+                  : 'Single active'}{' '}
+                · MFA:{' '}
+                {systemStatus.securityConfig.mfaKeyRotationActive
+                  ? 'Dual-key active'
+                  : 'Single active'}
+              </dd>
               <dt className="text-muted">Upload size limit</dt>
               <dd className="text-navy font-medium tabular-nums">
                 {Math.round(systemStatus.storage.uploadMaxBytes / (1024 * 1024))} MB

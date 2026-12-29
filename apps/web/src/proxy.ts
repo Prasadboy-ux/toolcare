@@ -36,10 +36,22 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
     response.headers.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
   }
 
-  const activeCookieName = csrfCookieName(isProduction);
+  // The Secure __Host- CSRF cookie is only usable over HTTPS. Derive the cookie mode from the
+  // effective HTTPS production context (not NODE_ENV alone) so local HTTP production builds used
+  // by E2E receive a usable signed double-submit cookie; production HTTPS keeps the hardened
+  // __Host-toolcare_csrf; Secure cookie.
+  const secureCookieContext = isHttpsProduction;
+  const activeCookieName = csrfCookieName(secureCookieContext);
   if (!request.cookies.get(activeCookieName)?.value) {
-    const token = await generateCsrfTokenAsync(runtimeEnv[sessionSecretKey]);
-    response.headers.append('Set-Cookie', buildCsrfCookie(token, isProduction));
+    const signingSecret = runtimeEnv[sessionSecretKey];
+    if (isProduction && !signingSecret) {
+      return new NextResponse('Server security configuration missing', {
+        status: 500,
+        headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId },
+      });
+    }
+    const token = await generateCsrfTokenAsync(signingSecret);
+    response.headers.append('Set-Cookie', buildCsrfCookie(token, secureCookieContext));
   }
 
   return response;

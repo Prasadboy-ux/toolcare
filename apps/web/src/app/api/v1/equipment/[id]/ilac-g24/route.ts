@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import {
   getIlacG24Recommendation,
   saveIlacG24IntervalReview,
@@ -14,9 +15,13 @@ const reviewSchema = z.object({
 
 export const GET = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'calibration:read' },
-  async ({ params, requestId }) => {
+  async ({ params, session, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    const data = await getIlacG24Recommendation(params.id);
+    const data = await getIlacG24Recommendation(
+      params.id,
+      undefined,
+      actorScopeFromSession(session),
+    );
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -30,7 +35,7 @@ export const POST = defineApiRoute<{ id: string }>(
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const body = await parseJsonBody(request, reviewSchema);
     const data = await saveIlacG24IntervalReview(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
       body,
     );

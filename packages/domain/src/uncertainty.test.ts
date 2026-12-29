@@ -92,4 +92,125 @@ describe('measurement uncertainty calculation engine (JCGM 100 / ILAC P14)', () 
     ).toThrow();
     expect(roundUncertainty(0.01234, 2)).toBe(0.012);
   });
+
+  it('models JCGM 100 §5.2.2 pairwise covariance, documents independence assumptions, and blocks unsupported covariance', () => {
+    const uncorrelated = evaluateUncertaintyBudget({
+      targetUnit: 'mm',
+      components: [
+        {
+          symbol: 'u_1',
+          description: 'First gauge standard',
+          componentType: 'TYPE_B',
+          distribution: 'NORMAL',
+          inputValue: 0.003,
+          unit: 'mm',
+        },
+        {
+          symbol: 'u_2',
+          description: 'Second gauge standard',
+          componentType: 'TYPE_B',
+          distribution: 'NORMAL',
+          inputValue: 0.004,
+          unit: 'mm',
+        },
+      ],
+    });
+    expect(uncorrelated.hasCorrelatedComponents).toBe(false);
+    expect(uncorrelated.correlationAssumption).toContain('r_ij = 0');
+    expect(uncorrelated.combinedUncertainty).toBeCloseTo(0.005, 6);
+
+    // Fully positively correlated (r = +1): u_c = u_1 + u_2 = 0.007 mm.
+    const posCorr = evaluateUncertaintyBudget({
+      targetUnit: 'mm',
+      components: [
+        {
+          symbol: 'u_1',
+          description: 'First gauge standard',
+          componentType: 'TYPE_B',
+          distribution: 'NORMAL',
+          inputValue: 0.003,
+          unit: 'mm',
+        },
+        {
+          symbol: 'u_2',
+          description: 'Second gauge standard (common calibration traceability)',
+          componentType: 'TYPE_B',
+          distribution: 'NORMAL',
+          inputValue: 0.004,
+          unit: 'mm',
+        },
+      ],
+      correlations: [{ symbolA: 'u_1', symbolB: 'u_2', coefficientR: 1 }],
+    });
+    expect(posCorr.hasCorrelatedComponents).toBe(true);
+    expect(posCorr.combinedUncertainty).toBeCloseTo(0.007, 6);
+
+    // Fully negatively correlated with opposing signs (r = -1): u_c = |0.004 - 0.003| = 0.001 mm.
+    const negCorr = evaluateUncertaintyBudget({
+      targetUnit: 'mm',
+      components: [
+        {
+          symbol: 'u_1',
+          description: 'Drift compensated',
+          componentType: 'TYPE_B',
+          distribution: 'NORMAL',
+          inputValue: 0.003,
+          unit: 'mm',
+        },
+        {
+          symbol: 'u_2',
+          description: 'Reference offset',
+          componentType: 'TYPE_B',
+          distribution: 'NORMAL',
+          inputValue: 0.004,
+          unit: 'mm',
+        },
+      ],
+      correlations: [{ symbolA: 'u_1', symbolB: 'u_2', coefficientR: -1 }],
+    });
+    expect(negCorr.combinedUncertainty).toBeCloseTo(0.001, 6);
+
+    // Out-of-bounds correlation and unsupported complex covariance flag are explicitly blocked.
+    expect(() =>
+      evaluateUncertaintyBudget({
+        targetUnit: 'mm',
+        components: [
+          {
+            symbol: 'u_1',
+            description: 'First',
+            componentType: 'TYPE_B',
+            distribution: 'NORMAL',
+            inputValue: 0.003,
+            unit: 'mm',
+          },
+          {
+            symbol: 'u_2',
+            description: 'Second',
+            componentType: 'TYPE_B',
+            distribution: 'NORMAL',
+            inputValue: 0.004,
+            unit: 'mm',
+          },
+        ],
+        correlations: [{ symbolA: 'u_1', symbolB: 'u_2', coefficientR: 1.5 }],
+      }),
+    ).toThrow(/coefficientR/);
+
+    expect(() =>
+      evaluateUncertaintyBudget({
+        targetUnit: 'mm',
+        hasUnsupportedCovariance: true,
+        components: [
+          {
+            symbol: 'u_1',
+            description: 'First',
+            componentType: 'TYPE_B',
+            distribution: 'NORMAL',
+            inputValue: 0.003,
+            unit: 'mm',
+          },
+        ],
+      }),
+    ).toThrow(/Unsupported non-pairwise/);
+  });
 });

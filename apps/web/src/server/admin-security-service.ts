@@ -449,6 +449,8 @@ export async function getSystemSecurityAndMaintenanceStatus(db: PrismaClient = g
       schedulerEnabled: env.ENABLE_SCHEDULER,
       passwordHashing: 'Argon2id (19 MiB, t=2, p=1)',
       mfaCipher: 'AES-256-GCM + TOTP SHA-1',
+      sessionRotationActive: Boolean(env.SESSION_SECRET_PREVIOUS),
+      mfaKeyRotationActive: Boolean(env.MFA_ENCRYPTION_KEY_PREVIOUS),
     },
     backupAndMaintenance: {
       retentionYears: settings?.retentionYears ?? 7,

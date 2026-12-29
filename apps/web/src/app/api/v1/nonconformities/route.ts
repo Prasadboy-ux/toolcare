@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NONCONFORMITY_STATUSES } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import {
   createNonconformity,
   listNonconformities,
@@ -31,8 +32,8 @@ const patchSchema = z.object({
 
 export const GET = defineApiRoute(
   { auth: 'session', permission: 'nonconformity:read' },
-  async ({ requestId }) => {
-    const data = await listNonconformities();
+  async ({ session, requestId }) => {
+    const data = await listNonconformities({ scope: actorScopeFromSession(session) });
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -44,7 +45,7 @@ export const POST = defineApiRoute(
   { auth: 'session', permission: 'nonconformity:create' },
   async ({ request, session, ipAddress, requestId }) => {
     const body = await parseJsonBody(request, createSchema);
-    const data = await createNonconformity({ id: session.user.id, ipAddress, requestId }, body);
+    const data = await createNonconformity(scopedActor(session, ipAddress, requestId), body);
     return Response.json(
       { data },
       { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -56,7 +57,7 @@ export const PATCH = defineApiRoute(
   { auth: 'session', permission: 'nonconformity:update' },
   async ({ request, session, ipAddress, requestId }) => {
     const body = await parseJsonBody(request, patchSchema);
-    await updateNonconformityWorkflow({ id: session.user.id, ipAddress, requestId }, body);
+    await updateNonconformityWorkflow(scopedActor(session, ipAddress, requestId), body);
     return Response.json(
       { ok: true },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

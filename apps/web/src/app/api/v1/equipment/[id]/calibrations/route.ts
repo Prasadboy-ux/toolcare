@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CALIBRATION_RESULTS, isIsoDate, isUuid } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { listCalibrationsForEquipment, recordCalibration } from '@/server/calibration-service';
 import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
 
@@ -14,13 +15,25 @@ const createSchema = z.object({
   asFoundNotes: z.string().trim().max(2000).nullable().optional(),
   asLeftNotes: z.string().trim().max(2000).nullable().optional(),
   certificateId: z.uuid().nullable().optional(),
+  calibrationRequestId: z.uuid().nullable().optional(),
+  calibrationProviderId: z.uuid().nullable().optional(),
+  certificateNumber: z.string().trim().max(120).nullable().optional(),
+  temperatureC: z.number().finite().min(-100).max(200).nullable().optional(),
+  humidityPct: z.number().finite().min(0).max(100).nullable().optional(),
+  uncertaintySummary: z.string().trim().max(300).nullable().optional(),
+  decisionRule: z.string().trim().max(300).nullable().optional(),
+  procedureDocId: z.uuid().nullable().optional(),
 });
 
 export const GET = defineApiRoute<{ id: string }>(
   { auth: 'session', permission: 'calibration:read' },
-  async ({ params, requestId }) => {
+  async ({ params, session, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
-    const data = await listCalibrationsForEquipment(params.id);
+    const data = await listCalibrationsForEquipment(
+      params.id,
+      undefined,
+      actorScopeFromSession(session),
+    );
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -34,7 +47,7 @@ export const POST = defineApiRoute<{ id: string }>(
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const body = await parseJsonBody(request, createSchema);
     const data = await recordCalibration(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
       body,
     );

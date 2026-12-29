@@ -1,21 +1,23 @@
 import { isUuid } from '@toolcare/domain';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { EquipmentFormClient } from '@/components/equipment/equipment-form-client';
 import { PageHeader } from '@/components/ui/page-header';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getEquipmentById } from '@/server/equipment-service';
 import { requireActiveSession } from '@/server/page-auth';
 import { AppError } from '@/server/route-guard';
 
 export default async function EditEquipmentPage({ params }: { params: Promise<{ id: string }> }) {
-  await requireActiveSession('equipment:update');
+  const session = await requireActiveSession('equipment:update');
   const { id } = await params;
   if (!isUuid(id)) notFound();
 
   let equipment;
   try {
-    equipment = await getEquipmentById(id);
+    equipment = await getEquipmentById(id, undefined, actorScopeFromSession(session));
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
+    if (error instanceof AppError && error.code === 'FORBIDDEN') redirect('/403');
     throw error;
   }
 

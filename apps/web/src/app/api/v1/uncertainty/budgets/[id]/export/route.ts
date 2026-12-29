@@ -36,6 +36,8 @@ export const GET = defineApiRoute<{ id: string }>(
       'Coverage Probability (%)',
       'Coverage Factor k',
       'Expanded Uncertainty U',
+      'Correlation Assumption',
+      'Correlation Pairs JSON',
       'Approved By',
       'Component Symbol',
       'Component Description',
@@ -51,6 +53,7 @@ export const GET = defineApiRoute<{ id: string }>(
       'Source Reference',
     ];
 
+    const corrJson = budget.correlations.length > 0 ? JSON.stringify(budget.correlations) : '[]';
     const rows = budget.components.map((c) => [
       budget.budgetCode,
       String(budget.versionNumber),
@@ -63,6 +66,8 @@ export const GET = defineApiRoute<{ id: string }>(
       String(budget.coverageProbabilityPct),
       String(budget.coverageFactorK),
       String(budget.expandedUncertainty),
+      budget.correlationAssumption,
+      corrJson,
       budget.approvedByName ?? 'PENDING_APPROVAL',
       c.symbol,
       c.description,

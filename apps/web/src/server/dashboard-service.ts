@@ -2,6 +2,7 @@ import { computeNextDueDate, todayInTimeZone, type EquipmentStatus } from '@tool
 import type { PrismaClient } from '@toolcare/db';
 import { getDb } from './db';
 import { getEnv } from './env';
+import { equipmentScopeWhere, type ActorAccessScope } from './authorization';
 import { dateOnlyToIso, deriveReadTimeEquipmentStatus, isoToDateOnly } from './equipment-service';
 
 /**
@@ -45,17 +46,23 @@ export interface DashboardSummaryDto {
 }
 
 export async function getDashboardSummary(
-  options: { includeAdminMetrics?: boolean; db?: PrismaClient; now?: Date } = {},
+  options: {
+    includeAdminMetrics?: boolean;
+    db?: PrismaClient;
+    now?: Date;
+    scope?: ActorAccessScope;
+  } = {},
 ): Promise<DashboardSummaryDto> {
   const db = options.db ?? getDb();
   const now = options.now ?? new Date();
+  const eqScope = equipmentScopeWhere(options.scope);
   const settings = await db.companySettings.findUnique({ where: { id: 1 } });
   const dueWindowDays = settings?.calibrationDueWindowDays ?? 14;
   const todayLocal = todayInTimeZone(now, getEnv().APP_TIME_ZONE);
   const dueCutoffIso = computeNextDueDate(todayLocal, dueWindowDays);
 
   const equipmentRows = await db.equipment.findMany({
-    where: { deletedAt: null },
+    where: eqScope ? { deletedAt: null, ...eqScope } : { deletedAt: null },
     select: {
       id: true,
       equipmentCode: true,
@@ -200,8 +207,10 @@ export async function getCalibrationTrends(
   months: number = 12,
   db: PrismaClient = getDb(),
   now: Date = new Date(),
+  scope?: ActorAccessScope,
 ): Promise<readonly { month: string; pass: number; fail: number; conditional: number }[]> {
   const clamped = months === 6 || months === 24 ? months : 12;
+  const eqScope = equipmentScopeWhere(scope);
   const buckets: { month: string; pass: number; fail: number; conditional: number }[] = [];
   const indexMap = new Map<string, number>();
 
@@ -217,7 +226,7 @@ export async function getCalibrationTrends(
     where: {
       supersededBy: { is: null },
       performedOn: { gte: isoToDateOnly(startIso) },
-      equipment: { deletedAt: null },
+      equipment: eqScope ? { deletedAt: null, ...eqScope } : { deletedAt: null },
     },
     select: { performedOn: true, result: true },
   });
@@ -238,6 +247,7 @@ export async function getCalibrationTrends(
 export async function getDepartmentSummary(
   db: PrismaClient = getDb(),
   now: Date = new Date(),
+  scope?: ActorAccessScope,
 ): Promise<
   readonly {
     departmentId: string;
@@ -255,12 +265,29 @@ export async function getDepartmentSummary(
   const settings = await db.companySettings.findUnique({ where: { id: 1 } });
   const dueWindowDays = settings?.calibrationDueWindowDays ?? 14;
   const todayLocal = todayInTimeZone(now, getEnv().APP_TIME_ZONE);
+  const eqScope = equipmentScopeWhere(scope);
 
   const departments = await db.department.findMany({
-    where: { deletedAt: null },
+    where:
+      scope?.kind === 'DEPARTMENT'
+        ? {
+            deletedAt: null,
+            OR: [
+              { id: scope.departmentId },
+              {
+                equipment: {
+                  some: {
+                    deletedAt: null,
+                    OR: [{ ownerUserId: scope.actorId }, { custodianUserId: scope.actorId }],
+                  },
+                },
+              },
+            ],
+          }
+        : { deletedAt: null },
     include: {
       equipment: {
-        where: { deletedAt: null },
+        where: eqScope ? { deletedAt: null, ...eqScope } : { deletedAt: null },
         select: {
           currentStatus: true,
           calibrationRequired: true,

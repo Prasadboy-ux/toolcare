@@ -1,4 +1,5 @@
 import { isUuid } from '@toolcare/domain';
+import { scopedActor } from '@/server/authorization';
 import { AppError, defineApiRoute } from '@/server/route-guard';
 import { verifyTraceabilityLink } from '@/server/traceability-service';
 
@@ -7,7 +8,7 @@ export const POST = defineApiRoute<{ id: string }>(
   async ({ params, session, ipAddress, requestId }) => {
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const data = await verifyTraceabilityLink(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
     );
     return Response.json(

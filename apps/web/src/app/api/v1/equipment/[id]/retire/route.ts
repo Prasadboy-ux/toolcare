@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
+import { scopedActor } from '@/server/authorization';
 import { retireEquipment } from '@/server/equipment-service';
 import { AppError, defineApiRoute, parseJsonBody } from '@/server/route-guard';
 
@@ -13,7 +14,7 @@ export const POST = defineApiRoute<{ id: string }>(
     if (!isUuid(params.id)) throw new AppError('NOT_FOUND');
     const body = await parseJsonBody(request, schema);
     const data = await retireEquipment(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
       body.reason,
     );

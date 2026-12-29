@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
+import { scopedActor } from '@/server/authorization';
 import { getEnv } from '@/server/env';
 import {
   addControlledDocumentRevision,
@@ -43,7 +44,7 @@ export const POST = defineApiRoute<{ id: string }>(
         };
       }
       const data = await addControlledDocumentRevision(
-        { id: session.user.id, ipAddress, requestId },
+        scopedActor(session, ipAddress, requestId),
         params.id,
         { summaryOfChanges, attachment },
       );
@@ -55,7 +56,7 @@ export const POST = defineApiRoute<{ id: string }>(
 
     const body = await parseJsonBody(request, createSchema);
     const data = await addControlledDocumentRevision(
-      { id: session.user.id, ipAddress, requestId },
+      scopedActor(session, ipAddress, requestId),
       params.id,
       body,
     );

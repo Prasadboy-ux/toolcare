@@ -1,9 +1,10 @@
 import { hasPermission, isUuid, todayInTimeZone } from '@toolcare/domain';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 import { MaintenanceDetailClient } from '@/components/maintenance/maintenance-detail-client';
 import { buttonClasses } from '@/components/ui/button';
 import { PageHeader } from '@/components/ui/page-header';
+import { actorScopeFromSession } from '@/server/authorization';
 import { getDb } from '@/server/db';
 import { getEnv } from '@/server/env';
 import { getMaintenanceById } from '@/server/maintenance-service';
@@ -21,9 +22,10 @@ export default async function MaintenanceDetailPage({
 
   let record;
   try {
-    record = await getMaintenanceById(id);
+    record = await getMaintenanceById(id, undefined, actorScopeFromSession(session));
   } catch (error) {
     if (error instanceof AppError && error.code === 'NOT_FOUND') notFound();
+    if (error instanceof AppError && error.code === 'FORBIDDEN') redirect('/403');
     throw error;
   }
 

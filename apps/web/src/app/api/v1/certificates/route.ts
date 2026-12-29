@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isUuid } from '@toolcare/domain';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { listCertificates, uploadCertificate } from '@/server/certificates-service';
 import { getEnv } from '@/server/env';
 import { AppError, defineApiRoute, parseSearchParams } from '@/server/route-guard';
@@ -10,9 +11,12 @@ const querySchema = z.object({
 
 export const GET = defineApiRoute(
   { auth: 'session', permission: 'certificate:read' },
-  async ({ request, requestId }) => {
+  async ({ request, session, requestId }) => {
     const query = parseSearchParams(new URL(request.url), querySchema);
-    const data = await listCertificates({ equipmentId: query.equipmentId });
+    const data = await listCertificates({
+      equipmentId: query.equipmentId,
+      scope: actorScopeFromSession(session),
+    });
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -61,15 +65,12 @@ export const POST = defineApiRoute(
     }
 
     const bytes = Buffer.from(await file.arrayBuffer());
-    const result = await uploadCertificate(
-      { id: session.user.id, ipAddress, requestId },
-      {
-        rawFilename: file.name,
-        bytes,
-        declaredMimeType: file.type || null,
-        equipmentId,
-      },
-    );
+    const result = await uploadCertificate(scopedActor(session, ipAddress, requestId), {
+      rawFilename: file.name,
+      bytes,
+      declaredMimeType: file.type || null,
+      equipmentId,
+    });
 
     return Response.json(
       {

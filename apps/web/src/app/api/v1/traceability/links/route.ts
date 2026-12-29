@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { actorScopeFromSession, scopedActor } from '@/server/authorization';
 import { defineApiRoute, parseJsonBody, parseSearchParams } from '@/server/route-guard';
 import { createTraceabilityLink, listTraceabilityLinks } from '@/server/traceability-service';
 
@@ -19,9 +20,12 @@ const createSchema = z.object({
 
 export const GET = defineApiRoute(
   { auth: 'session', permission: 'traceability:read' },
-  async ({ request, requestId }) => {
+  async ({ request, session, requestId }) => {
     const query = parseSearchParams(new URL(request.url), querySchema);
-    const data = await listTraceabilityLinks({ equipmentId: query.equipmentId });
+    const data = await listTraceabilityLinks({
+      equipmentId: query.equipmentId,
+      scope: actorScopeFromSession(session),
+    });
     return Response.json(
       { data },
       { headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },
@@ -33,7 +37,7 @@ export const POST = defineApiRoute(
   { auth: 'session', permission: 'traceability:manage' },
   async ({ request, session, ipAddress, requestId }) => {
     const body = await parseJsonBody(request, createSchema);
-    const data = await createTraceabilityLink({ id: session.user.id, ipAddress, requestId }, body);
+    const data = await createTraceabilityLink(scopedActor(session, ipAddress, requestId), body);
     return Response.json(
       { data },
       { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

@@ -96,6 +96,69 @@ describe('metrological traceability, workflow stages & ILAC G24 evaluation', () 
     expect(expEval.issues.map((i) => i.code)).toContain('EXPIRED_REFERENCE_STANDARD');
   });
 
+  it('uses controlled scope equivalence instead of substring matching', () => {
+    const base: TraceabilityLinkNodeInput = {
+      linkId: 'link-scope',
+      calibrationDateIso: '2026-10-01',
+      hasCertificate: true,
+      certificateWithdrawn: false,
+      provider: {
+        id: 'p-scope',
+        name: 'Accredited Metrology Lab',
+        qualificationStatus: 'QUALIFIED',
+        accreditedUntilIso: '2027-05-01',
+        scopes: [
+          {
+            quantityMeasured: 'Dimensional',
+            instrumentCategory: 'Caliper',
+            minRange: 0,
+            maxRange: 300,
+            isActive: true,
+          },
+        ],
+      },
+      requiredQuantity: 'Dimensional',
+      requiredInstrumentCategory: 'Caliper',
+      requiredRangeMin: 0,
+      requiredRangeMax: 150,
+      referenceStandard: {
+        id: 'ref-scope',
+        standardCode: 'STD-GB-02',
+        status: 'ACTIVE',
+        expiresOnIso: '2027-01-15',
+        nmiTraceabilityRef: 'NIST Test 821/12345',
+      },
+      siEvidenceRef: 'SI Meter via Gauge Block Set',
+      parentLinkId: null,
+    };
+
+    expect(evaluateTraceabilityChain(new Map([['link-scope', base]]), 'link-scope').status).toBe(
+      'VERIFIED',
+    );
+
+    // Substring-only overlap must never qualify a scope ("ass" is a substring of "Mass").
+    const substringTrap: TraceabilityLinkNodeInput = {
+      ...base,
+      requiredQuantity: 'ass',
+      requiredInstrumentCategory: null,
+    };
+    expect(
+      evaluateTraceabilityChain(new Map([['link-scope', substringTrap]]), 'link-scope').issues.map(
+        (i) => i.code,
+      ),
+    ).toContain('OUTSIDE_ACCREDITED_SCOPE');
+
+    // Controlled quantity equivalence across documented aliases is allowed.
+    const aliasMatch: TraceabilityLinkNodeInput = {
+      ...base,
+      requiredQuantity: 'Length',
+      requiredInstrumentCategory: null,
+    };
+    expect(
+      evaluateTraceabilityChain(new Map([['link-scope', aliasMatch]]), 'link-scope').status,
+    ).toBe('VERIFIED');
+  });
+
   it('enforces configurable 12-stage calibration transitions & ILAC G24 recommendations', () => {
     expect(nextCalibrationStage('REQUESTED', 'OUTSOURCED')).toBe('REQUEST_REVIEWED');
     expect(nextCalibrationStage('NEXT_SCHEDULED', 'OUTSOURCED')).toBeNull();

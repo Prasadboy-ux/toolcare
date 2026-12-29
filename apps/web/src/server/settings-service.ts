@@ -8,6 +8,8 @@ export interface CompanySettingsDto {
   readonly calibrationDueWindowDays: number;
   readonly reminderWindowDays: readonly number[];
   readonly requireCertificateOnCalibration: boolean;
+  readonly requireCompetencyForApproval: boolean;
+  readonly requireMfaForApproval: boolean;
   readonly retentionYears: number;
   readonly reminderSendHourLocal: number;
 }
@@ -23,6 +25,8 @@ export async function getCompanySettings(
       calibrationDueWindowDays: 14,
       reminderWindowDays: [30, 14, 7],
       requireCertificateOnCalibration: false,
+      requireCompetencyForApproval: false,
+      requireMfaForApproval: false,
       retentionYears: 7,
       reminderSendHourLocal: 7,
     };
@@ -32,6 +36,8 @@ export async function getCompanySettings(
     calibrationDueWindowDays: row.calibrationDueWindowDays,
     reminderWindowDays: [...row.reminderWindowDays].sort((a, b) => b - a),
     requireCertificateOnCalibration: row.requireCertificateOnCalibration,
+    requireCompetencyForApproval: row.requireCompetencyForApproval,
+    requireMfaForApproval: row.requireMfaForApproval,
     retentionYears: row.retentionYears,
     reminderSendHourLocal: row.reminderSendHourLocal,
   };
@@ -52,6 +58,9 @@ export async function updateCompanySettings(
       : prev.reminderWindowDays,
     requireCertificateOnCalibration:
       input.requireCertificateOnCalibration ?? prev.requireCertificateOnCalibration,
+    requireCompetencyForApproval:
+      input.requireCompetencyForApproval ?? prev.requireCompetencyForApproval,
+    requireMfaForApproval: input.requireMfaForApproval ?? prev.requireMfaForApproval,
     retentionYears: input.retentionYears ?? prev.retentionYears,
     reminderSendHourLocal: input.reminderSendHourLocal ?? prev.reminderSendHourLocal,
   };
@@ -64,6 +73,8 @@ export async function updateCompanySettings(
         calibrationDueWindowDays: next.calibrationDueWindowDays,
         reminderWindowDays: [...next.reminderWindowDays],
         requireCertificateOnCalibration: next.requireCertificateOnCalibration,
+        requireCompetencyForApproval: next.requireCompetencyForApproval,
+        requireMfaForApproval: next.requireMfaForApproval,
         retentionYears: next.retentionYears,
         reminderSendHourLocal: next.reminderSendHourLocal,
       },
@@ -73,6 +84,8 @@ export async function updateCompanySettings(
         calibrationDueWindowDays: next.calibrationDueWindowDays,
         reminderWindowDays: [...next.reminderWindowDays],
         requireCertificateOnCalibration: next.requireCertificateOnCalibration,
+        requireCompetencyForApproval: next.requireCompetencyForApproval,
+        requireMfaForApproval: next.requireMfaForApproval,
         retentionYears: next.retentionYears,
         reminderSendHourLocal: next.reminderSendHourLocal,
       },

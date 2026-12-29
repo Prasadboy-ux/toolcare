@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { EQUIPMENT_STATUSES, buildCsv } from '@toolcare/domain';
+import { actorScopeFromSession } from '@/server/authorization';
 import { writeAuditLog } from '@/server/audit';
 import { getDb } from '@/server/db';
 import { listAllEquipmentForExport } from '@/server/equipment-service';
@@ -21,7 +22,7 @@ export const GET = defineApiRoute(
   { auth: 'session', permission: 'equipment:export' },
   async ({ request, session, ipAddress, requestId }) => {
     const query = parseSearchParams(new URL(request.url), querySchema);
-    const items = await listAllEquipmentForExport(query);
+    const items = await listAllEquipmentForExport(query, undefined, actorScopeFromSession(session));
 
     const csv = buildCsv(
       [

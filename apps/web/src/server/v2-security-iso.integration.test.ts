@@ -606,7 +606,6 @@ describe('ToolCare V2 enterprise security, RBAC & ISO/IEC 17025 integration suit
       'EQUIPMENT_PREPARED',
       'DISPATCHED_OR_IN_LAB',
       'CALIBRATION_PERFORMED',
-      'TECHNICAL_REVIEWED',
     ]) {
       const adv = await callRoute(
         calReqAdvPost,
@@ -619,6 +618,29 @@ describe('ToolCare V2 enterprise security, RBAC & ISO/IEC 17025 integration suit
       );
       expect(adv.status).toBe(200);
     }
+
+    // F-016: requester may not self-review; independent reviewer with step-up reauth is required.
+    const selfReview = await callRoute(
+      calReqAdvPost,
+      buildRequest(`/api/v1/calibrations/requests/${calReqId}/advance`, {
+        method: 'POST',
+        actor: qaEngineer,
+        body: { targetStage: 'TECHNICAL_REVIEWED' },
+      }),
+      { id: calReqId },
+    );
+    expect(selfReview.status).toBe(403);
+
+    const independentReview = await callRoute(
+      calReqAdvPost,
+      buildRequest(`/api/v1/calibrations/requests/${calReqId}/advance`, {
+        method: 'POST',
+        actor: qaManagerReauth,
+        body: { targetStage: 'TECHNICAL_REVIEWED' },
+      }),
+      { id: calReqId },
+    );
+    expect(independentReview.status).toBe(200);
 
     // Supplier creation + reauth qualification + expired reference standard traceability diagnostics
     const supRes = await callRoute(

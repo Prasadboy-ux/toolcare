@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CALIBRATION_WORKFLOW_MODES, isIsoDate } from '@toolcare/domain';
+import { scopedActor } from '@/server/authorization';
 import { bulkScheduleCalibrations } from '@/server/calibration-workflow-service';
 import { defineApiRoute, parseJsonBody } from '@/server/route-guard';
 
@@ -15,10 +16,7 @@ export const POST = defineApiRoute(
   { auth: 'session', permission: 'calibration:schedule' },
   async ({ request, session, ipAddress, requestId }) => {
     const body = await parseJsonBody(request, schema);
-    const data = await bulkScheduleCalibrations(
-      { id: session.user.id, ipAddress, requestId },
-      body,
-    );
+    const data = await bulkScheduleCalibrations(scopedActor(session, ipAddress, requestId), body);
     return Response.json(
       { data },
       { status: 201, headers: { 'Cache-Control': 'no-store', 'X-Request-Id': requestId } },

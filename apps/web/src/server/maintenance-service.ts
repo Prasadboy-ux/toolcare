@@ -1,5 +1,6 @@
 import { newUuidV7, todayInTimeZone } from '@toolcare/domain';
 import type { Prisma, PrismaClient } from '@toolcare/db';
+import { assertEquipmentScope, scopeFromActor, type ActorAccessScope } from './authorization';
 import { writeAuditLog } from './audit';
 import { recomputeEquipmentStatus } from './calibration-service';
 import { getDb } from './db';
@@ -78,12 +79,14 @@ function toDto(
 export async function listMaintenanceForEquipment(
   equipmentId: string,
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ): Promise<MaintenanceRecordDto[]> {
   const exists = await db.equipment.findFirst({
     where: { id: equipmentId, deletedAt: null },
-    select: { id: true },
+    select: { id: true, departmentId: true, ownerUserId: true, custodianUserId: true },
   });
   if (!exists) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scope, exists);
 
   const rows = await db.maintenanceRecord.findMany({
     where: { equipmentId },
@@ -96,12 +99,20 @@ export async function listMaintenanceForEquipment(
 export async function getMaintenanceById(
   id: string,
   db: PrismaClient = getDb(),
+  scope?: ActorAccessScope,
 ): Promise<MaintenanceRecordDto> {
   const row = await db.maintenanceRecord.findUnique({
     where: { id },
     include: MAINTENANCE_INCLUDE,
   });
   if (!row) throw new AppError('NOT_FOUND');
+  if (scope?.kind === 'DEPARTMENT') {
+    const eq = await db.equipment.findUnique({
+      where: { id: row.equipmentId },
+      select: { departmentId: true, ownerUserId: true, custodianUserId: true },
+    });
+    if (eq) assertEquipmentScope(scope, eq);
+  }
   return toDto(row);
 }
 
@@ -124,6 +135,7 @@ export async function createMaintenanceRecord(
     include: { department: { select: { headUserId: true } } },
   });
   if (!equipment) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), equipment);
 
   let bindUnassignedCert = false;
   if (input.certificateId) {
@@ -218,8 +230,14 @@ export async function updateMaintenanceRecord(
   },
   db: PrismaClient = getDb(),
 ): Promise<MaintenanceRecordDto> {
-  const current = await db.maintenanceRecord.findUnique({ where: { id } });
+  const current = await db.maintenanceRecord.findUnique({
+    where: { id },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!current) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), current.equipment);
   if (current.completionStatus === 'COMPLETED') {
     throw new AppError('CONFLICT', [
       { field: 'maintenance', issue: 'record_is_completed_and_locked' },
@@ -292,8 +310,14 @@ export async function completeMaintenanceRecord(
   input: { completedOn: string; findings?: string | null; certificateId?: string | null },
   db: PrismaClient = getDb(),
 ): Promise<MaintenanceRecordDto> {
-  const current = await db.maintenanceRecord.findUnique({ where: { id } });
+  const current = await db.maintenanceRecord.findUnique({
+    where: { id },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!current) throw new AppError('NOT_FOUND');
+  assertEquipmentScope(scopeFromActor(actor), current.equipment);
   if (current.completionStatus !== 'OPEN') {
     throw new AppError('CONFLICT', [{ field: 'maintenance', issue: 'not_open' }]);
   }

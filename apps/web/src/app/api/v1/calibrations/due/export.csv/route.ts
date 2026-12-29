@@ -1,4 +1,5 @@
 import { buildCsv } from '@toolcare/domain';
+import { actorScopeFromSession } from '@/server/authorization';
 import { writeAuditLog } from '@/server/audit';
 import { listDueCalibrations } from '@/server/calibration-service';
 import { getDb } from '@/server/db';
@@ -7,7 +8,7 @@ import { defineApiRoute } from '@/server/route-guard';
 export const GET = defineApiRoute(
   { auth: 'session', permission: 'equipment:export' },
   async ({ session, ipAddress, requestId }) => {
-    const { data } = await listDueCalibrations();
+    const { data } = await listDueCalibrations({ scope: actorScopeFromSession(session) });
     const csv = buildCsv(
       ['Equipment Code', 'Name', 'Department', 'Location', 'Next Due Date', 'Status', 'Restricted'],
       data.map((row) => [

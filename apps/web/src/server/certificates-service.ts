@@ -1,5 +1,11 @@
 import { newUuidV7 } from '@toolcare/domain';
 import type { PrismaClient } from '@toolcare/db';
+import {
+  assertEquipmentScope,
+  equipmentScopeWhere,
+  scopeFromActor,
+  type ActorAccessScope,
+} from './authorization';
 import { writeAuditLog } from './audit';
 import { getDb } from './db';
 import { getEnv } from './env';
@@ -30,13 +36,29 @@ export interface CertificateDto {
 }
 
 export async function listCertificates(
-  params: { equipmentId?: string; includeWithdrawn?: boolean } = {},
+  params: { equipmentId?: string; includeWithdrawn?: boolean; scope?: ActorAccessScope } = {},
   db: PrismaClient = getDb(),
 ): Promise<CertificateDto[]> {
+  if (params.equipmentId && params.scope?.kind === 'DEPARTMENT') {
+    const eq = await db.equipment.findFirst({
+      where: { id: params.equipmentId, deletedAt: null },
+      select: { departmentId: true, ownerUserId: true, custodianUserId: true },
+    });
+    if (eq) assertEquipmentScope(params.scope, eq);
+  }
+  const eqScope = equipmentScopeWhere(params.scope);
   const rows = await db.certificate.findMany({
     where: {
       ...(params.includeWithdrawn ? {} : { deletedAt: null }),
       ...(params.equipmentId ? { equipmentId: params.equipmentId } : {}),
+      ...(eqScope && !params.equipmentId
+        ? {
+            OR: [
+              { equipmentId: null, uploadedByUserId: params.scope!.actorId },
+              { equipment: { deletedAt: null, ...eqScope } },
+            ],
+          }
+        : {}),
     },
     include: {
       equipment: { select: { equipmentCode: true } },
@@ -86,11 +108,12 @@ export async function uploadCertificate(
   if (input.equipmentId) {
     const eq = await db.equipment.findFirst({
       where: { id: input.equipmentId, deletedAt: null },
-      select: { id: true },
+      select: { id: true, departmentId: true, ownerUserId: true, custodianUserId: true },
     });
     if (!eq) {
       throw new AppError('VALIDATION_FAILED', [{ field: 'equipmentId', issue: 'not_found' }]);
     }
+    assertEquipmentScope(scopeFromActor(actor), eq);
   }
 
   const existingSameHash = await db.certificate.findFirst({
@@ -168,8 +191,21 @@ export async function downloadCertificate(
   const db = options.db ?? getDb();
   const storage = options.storage ?? getStorageAdapter();
 
-  const row = await db.certificate.findFirst({ where: { id, deletedAt: null } });
+  const row = await db.certificate.findFirst({
+    where: { id, deletedAt: null },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!row) throw new AppError('NOT_FOUND');
+  const actorScope = scopeFromActor(actor);
+  if (row.equipment) {
+    assertEquipmentScope(actorScope, row.equipment);
+  } else if (actorScope?.kind === 'DEPARTMENT' && row.uploadedByUserId !== actorScope.actorId) {
+    throw new AppError('FORBIDDEN', [
+      { field: 'certificate', issue: 'cross_department_access_denied' },
+    ]);
+  }
 
   let bytes: Buffer;
   try {
@@ -212,8 +248,21 @@ export async function downloadCertificateStream(
   const db = options.db ?? getDb();
   const storage = options.storage ?? getStorageAdapter();
 
-  const row = await db.certificate.findFirst({ where: { id, deletedAt: null } });
+  const row = await db.certificate.findFirst({
+    where: { id, deletedAt: null },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!row) throw new AppError('NOT_FOUND');
+  const actorScope = scopeFromActor(actor);
+  if (row.equipment) {
+    assertEquipmentScope(actorScope, row.equipment);
+  } else if (actorScope?.kind === 'DEPARTMENT' && row.uploadedByUserId !== actorScope.actorId) {
+    throw new AppError('FORBIDDEN', [
+      { field: 'certificate', issue: 'cross_department_access_denied' },
+    ]);
+  }
 
   let stream: ReadableStream<Uint8Array>;
   let sizeBytes = Number(row.sizeBytes);
@@ -264,8 +313,21 @@ export async function withdrawCertificate(
   id: string,
   db: PrismaClient = getDb(),
 ): Promise<void> {
-  const row = await db.certificate.findFirst({ where: { id, deletedAt: null } });
+  const row = await db.certificate.findFirst({
+    where: { id, deletedAt: null },
+    include: {
+      equipment: { select: { departmentId: true, ownerUserId: true, custodianUserId: true } },
+    },
+  });
   if (!row) throw new AppError('NOT_FOUND');
+  const actorScope = scopeFromActor(actor);
+  if (row.equipment) {
+    assertEquipmentScope(actorScope, row.equipment);
+  } else if (actorScope?.kind === 'DEPARTMENT' && row.uploadedByUserId !== actorScope.actorId) {
+    throw new AppError('FORBIDDEN', [
+      { field: 'certificate', issue: 'cross_department_access_denied' },
+    ]);
+  }
 
   await db.$transaction(async (tx) => {
     await tx.certificate.update({ where: { id }, data: { deletedAt: new Date() } });

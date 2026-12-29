@@ -62,7 +62,22 @@ interface UncertaintyBudgetDto {
   approvedByName: string | null;
   approvedAt: string | null;
   notes: string | null;
+  correlationAssumption?: string;
+  correlations?: {
+    symbolA: string;
+    symbolB: string;
+    coefficientR: number;
+    covarianceContribution: number;
+    justification: string | null;
+  }[];
   components: BudgetComponentDto[];
+}
+
+interface CorrelationDraft {
+  symbolA: string;
+  symbolB: string;
+  coefficientR: string;
+  justification: string;
 }
 
 interface ComponentDraft {
@@ -127,6 +142,8 @@ export function UncertaintyClient({
     'GUM JCGM 100:2008 / ILAC P14:09/2020 combined standard uncertainty with Welch-Satterthwaite effective DOF',
   );
   const [coverageProb, setCoverageProb] = useState('95');
+  const [hasUnsupportedCovariance, setHasUnsupportedCovariance] = useState(false);
+  const [correlations, setCorrelations] = useState<CorrelationDraft[]>([]);
   const [rows, setRows] = useState<ComponentDraft[]>([
     {
       symbol: 'u_rep',
@@ -182,6 +199,15 @@ export function UncertaintyClient({
         methodProcedureRef: methodRef.trim(),
         calculationMethodology: methodology.trim(),
         coverageProbabilityPct: Number(coverageProb) || 95,
+        hasUnsupportedCovariance,
+        correlations: correlations
+          .filter((c) => c.symbolA.trim() && c.symbolB.trim())
+          .map((c) => ({
+            symbolA: c.symbolA.trim(),
+            symbolB: c.symbolB.trim(),
+            coefficientR: Number(c.coefficientR),
+            justification: c.justification.trim() || null,
+          })),
         components: rows.map((r) => ({
           symbol: r.symbol.trim(),
           description: r.description.trim(),
@@ -237,6 +263,12 @@ export function UncertaintyClient({
         body: {
           notes: `Revised from v${budget.versionNumber}`,
           coverageProbabilityPct: budget.coverageProbabilityPct,
+          correlations: (budget.correlations ?? []).map((c) => ({
+            symbolA: c.symbolA,
+            symbolB: c.symbolB,
+            coefficientR: c.coefficientR,
+            justification: c.justification,
+          })),
           components: budget.components.map((c) => ({
             symbol: c.symbol,
             description: c.description,
@@ -614,6 +646,122 @@ export function UncertaintyClient({
             </table>
           </div>
 
+          <div className="border-border bg-bg/50 flex flex-col gap-3 rounded-lg border p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-navy text-xs font-semibold">
+                Pairwise correlation terms r_ij (JCGM 100:2008 §5.2.2)
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setCorrelations((prev) => [
+                    ...prev,
+                    {
+                      symbolA: rows[0]?.symbol ?? '',
+                      symbolB: rows[1]?.symbol ?? '',
+                      coefficientR: '0',
+                      justification: '',
+                    },
+                  ])
+                }
+                className={buttonClasses('secondary')}
+              >
+                <Plus size={14} aria-hidden="true" />
+                Add correlation pair
+              </button>
+            </div>
+            {correlations.length > 0 ? (
+              <div className="grid gap-2">
+                {correlations.map((corr, cIdx) => (
+                  <div key={cIdx} className="grid gap-2 sm:grid-cols-4">
+                    <input
+                      type="text"
+                      aria-label={`Correlation symbol A ${cIdx + 1}`}
+                      placeholder="Symbol A"
+                      value={corr.symbolA}
+                      onChange={(e) =>
+                        setCorrelations((prev) =>
+                          prev.map((x, i) => (i === cIdx ? { ...x, symbolA: e.target.value } : x)),
+                        )
+                      }
+                      className={inputClasses}
+                    />
+                    <input
+                      type="text"
+                      aria-label={`Correlation symbol B ${cIdx + 1}`}
+                      placeholder="Symbol B"
+                      value={corr.symbolB}
+                      onChange={(e) =>
+                        setCorrelations((prev) =>
+                          prev.map((x, i) => (i === cIdx ? { ...x, symbolB: e.target.value } : x)),
+                        )
+                      }
+                      className={inputClasses}
+                    />
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="-1"
+                      max="1"
+                      aria-label={`Correlation coefficient r ${cIdx + 1}`}
+                      placeholder="r (-1..1)"
+                      value={corr.coefficientR}
+                      onChange={(e) =>
+                        setCorrelations((prev) =>
+                          prev.map((x, i) =>
+                            i === cIdx ? { ...x, coefficientR: e.target.value } : x,
+                          ),
+                        )
+                      }
+                      className={inputClasses}
+                    />
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="text"
+                        aria-label={`Correlation justification ${cIdx + 1}`}
+                        placeholder="Basis / shared ref standard"
+                        value={corr.justification}
+                        onChange={(e) =>
+                          setCorrelations((prev) =>
+                            prev.map((x, i) =>
+                              i === cIdx ? { ...x, justification: e.target.value } : x,
+                            ),
+                          )
+                        }
+                        className={inputClasses}
+                      />
+                      <button
+                        type="button"
+                        aria-label={`Remove correlation ${cIdx + 1}`}
+                        onClick={() => setCorrelations((prev) => prev.filter((_, i) => i !== cIdx))}
+                        className="text-status-overdue p-1 hover:opacity-80"
+                      >
+                        <Trash2 size={14} aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-muted text-[11px]">
+                No pairwise correlations defined — independent input quantities (r_ij = 0) will be
+                assumed and documented.
+              </p>
+            )}
+            <label className="text-navy flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={hasUnsupportedCovariance}
+                onChange={(e) => setHasUnsupportedCovariance(e.target.checked)}
+                className="size-4 accent-royal"
+              />
+              <span>
+                Flag non-pairwise or nonlinear covariance requiring external Monte Carlo validation
+                (blocks auto-evaluation)
+              </span>
+            </label>
+          </div>
+
           <div className="flex justify-end gap-2">
             <button type="submit" disabled={busy} className={buttonClasses('primary')}>
               {busy ? 'Computing…' : 'Calculate & save budget'}
@@ -751,7 +899,26 @@ export function UncertaintyClient({
 
             <p className="bg-bg text-navy rounded-lg p-3 text-xs">
               <strong>Methodology:</strong> {activeBudget.calculationMethodology}
+              <span className="text-muted mt-1 block">
+                <strong>Correlation model:</strong>{' '}
+                {activeBudget.correlationAssumption ??
+                  'Independent input quantities assumed (r_ij = 0).'}
+              </span>
             </p>
+            {activeBudget.correlations && activeBudget.correlations.length > 0 ? (
+              <div className="bg-bg/70 rounded-lg p-3 text-xs">
+                <strong className="text-navy">Documented covariance pairs:</strong>
+                <ul className="text-muted mt-1 space-y-1">
+                  {activeBudget.correlations.map((c, idx) => (
+                    <li key={idx}>
+                      r({c.symbolA}, {c.symbolB}) = {c.coefficientR} · 2c_i c_j u_i u_j r ={' '}
+                      {c.covarianceContribution.toExponential(3)}
+                      {c.justification ? ` (${c.justification})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
 
             <div
               role="region"

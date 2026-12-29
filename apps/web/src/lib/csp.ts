@@ -1,9 +1,11 @@
 /**
- * Content-Security-Policy builder (SEC-02). The policy carries a per-request nonce, so pages are
- * rendered per request (see the root layout) rather than served as static HTML.
+ * Content-Security-Policy builder (SEC-02 / F-023). The policy carries a per-request nonce, so
+ * pages are rendered per request (see the root layout) rather than served as static HTML.
  *
- * `style-src` allows 'unsafe-inline' because React and the charting library set `style`
- * attributes; scripts, the higher-risk surface, are restricted to the nonce.
+ * Scripts are restricted to the per-request nonce with strict-dynamic; neither 'unsafe-inline'
+ * nor 'unsafe-eval' is permitted in any environment. React sets inline `style` attributes, so
+ * `style-src-attr` allows only those attributes while `style-src-elem` requires a nonce for
+ * inline <style> elements and 'self' for external stylesheets.
  */
 export function buildCsp(
   nonce: string,
@@ -12,8 +14,10 @@ export function buildCsp(
   const { isDevelopment, upgradeInsecureRequests = !isDevelopment } = options;
   const directives: string[] = [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDevelopment ? " 'unsafe-eval'" : ''}`,
-    "style-src 'self' 'unsafe-inline'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    `style-src 'self' 'nonce-${nonce}'`,
+    `style-src-elem 'self' 'nonce-${nonce}'`,
+    "style-src-attr 'unsafe-inline'",
     "img-src 'self' data: blob:",
     "font-src 'self'",
     "connect-src 'self'",

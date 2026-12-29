@@ -42,6 +42,11 @@ export function CalibrationFormClient({
   const [asFoundNotes, setAsFoundNotes] = useState('');
   const [asLeftNotes, setAsLeftNotes] = useState('');
   const [certificateId, setCertificateId] = useState('');
+  const [certificateNumber, setCertificateNumber] = useState('');
+  const [temperatureC, setTemperatureC] = useState('');
+  const [humidityPct, setHumidityPct] = useState('');
+  const [uncertaintySummary, setUncertaintySummary] = useState('');
+  const [decisionRule, setDecisionRule] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -79,6 +84,11 @@ export function CalibrationFormClient({
           asFoundNotes: asFoundNotes.trim() || null,
           asLeftNotes: asLeftNotes.trim() || null,
           certificateId: certificateId || null,
+          certificateNumber: certificateNumber.trim() || null,
+          temperatureC: temperatureC.trim() ? Number(temperatureC) : null,
+          humidityPct: humidityPct.trim() ? Number(humidityPct) : null,
+          uncertaintySummary: uncertaintySummary.trim() || null,
+          decisionRule: decisionRule.trim() || null,
         },
       },
     );
@@ -221,6 +231,66 @@ export function CalibrationFormClient({
             </option>
           ))}
         </select>
+      </FormField>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField id="cal-cert-number" label="Certificate number">
+          <input
+            id="cal-cert-number"
+            type="text"
+            value={certificateNumber}
+            onChange={(e) => setCertificateNumber(e.target.value)}
+            className={inputClasses}
+          />
+        </FormField>
+        <FormField id="cal-decision-rule" label="Decision rule (ISO/IEC 17025 7.8.6)">
+          <input
+            id="cal-decision-rule"
+            type="text"
+            value={decisionRule}
+            onChange={(e) => setDecisionRule(e.target.value)}
+            placeholder="e.g. SIMPLE_ACCEPTANCE / guard band"
+            className={inputClasses}
+          />
+        </FormField>
+        <FormField id="cal-temp" label="Temperature (°C)">
+          <input
+            id="cal-temp"
+            type="number"
+            step="any"
+            min="-100"
+            max="200"
+            value={temperatureC}
+            onChange={(e) => setTemperatureC(e.target.value)}
+            className={inputClasses}
+          />
+        </FormField>
+        <FormField id="cal-humidity" label="Relative humidity (%)">
+          <input
+            id="cal-humidity"
+            type="number"
+            step="any"
+            min="0"
+            max="100"
+            value={humidityPct}
+            onChange={(e) => setHumidityPct(e.target.value)}
+            className={inputClasses}
+          />
+        </FormField>
+      </div>
+
+      <FormField
+        id="cal-uncertainty"
+        label="Expanded measurement uncertainty summary"
+        helper="e.g. U = 0.006 mm (k = 2, ~95% confidence)"
+      >
+        <input
+          id="cal-uncertainty"
+          type="text"
+          value={uncertaintySummary}
+          onChange={(e) => setUncertaintySummary(e.target.value)}
+          className={inputClasses}
+        />
       </FormField>
 
       <div className="grid gap-4 sm:grid-cols-2">

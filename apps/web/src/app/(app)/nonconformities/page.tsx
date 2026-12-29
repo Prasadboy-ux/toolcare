@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import { hasPermission } from '@toolcare/domain';
 import { PageHeader } from '@/components/ui/page-header';
 import { NonconformitiesClient } from '@/components/v2/nonconformities-client';
+import { actorScopeFromSession, equipmentScopeWhere } from '@/server/authorization';
 import { getDb } from '@/server/db';
 import { requireActiveSession } from '@/server/page-auth';
 import { listNonconformities } from '@/server/qms-governance-service';
@@ -10,12 +11,14 @@ export const metadata: Metadata = { title: 'Nonconformity & CAPA' };
 
 export default async function NonconformitiesPage() {
   const session = await requireActiveSession('nonconformity:read');
+  const scope = actorScopeFromSession(session);
+  const eqScope = equipmentScopeWhere(scope);
   const db = getDb();
 
   const [data, equipments] = await Promise.all([
-    listNonconformities(db),
+    listNonconformities({ db, scope }),
     db.equipment.findMany({
-      where: { deletedAt: null },
+      where: { deletedAt: null, ...(eqScope ? eqScope : {}) },
       select: { id: true, equipmentCode: true, name: true },
       orderBy: { equipmentCode: 'asc' },
       take: 200,
